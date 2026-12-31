@@ -16,47 +16,24 @@ enum {
 // SENT covers every set from its trigger until its acknowledgement.
 enum { FREE, SENT, BROKEN };
 
-static uint32_t get(const struct ArtRsc *r, uint32_t offset)
-{
-    return r->io.read32(r->io.context, offset);
-}
-
-static void put(const struct ArtRsc *r, uint32_t offset, uint32_t value)
-{
-    r->io.write32(r->io.context, offset, value);
-}
-
-static bool reaches(const struct ArtRsc *r, uint32_t offset, uint32_t mask, uint32_t want)
-{
-    for (uint32_t i = 0;; ++i) {
-        if ((get(r, offset) & mask) == want) return true;
-        if (i == r->io.polls) return false;
-        r->io.pause(r->io.context);
-    }
-}
-
-static bool set(const struct ArtRsc *r, uint32_t offset, uint32_t value)
-{
-    put(r, offset, value);
-    return reaches(r, offset, UINT32_MAX, value);
-}
-
 // An unclocked or unmapped block reads as all ones and proves nothing.
 static bool idle(const struct ArtRsc *r, unsigned slot)
 {
+    const struct ArtIo *io = &r->io;
     for (uint32_t i = 0;; ++i) {
-        const uint32_t value = get(r, IDLE + SET_BYTES*slot);
+        const uint32_t value = art_get(io, IDLE + SET_BYTES*slot);
         if (value && value != UINT32_MAX) return true;
-        if (i == r->io.polls) return false;
-        r->io.pause(r->io.context);
+        if (i == io->polls) return false;
+        io->pause(io->context);
     }
 }
 
 static bool acknowledged(const struct ArtRsc *r, unsigned slot)
 {
-    if (!(get(r, IRQ_STATUS) & 1u << slot)) return false;
+    const struct ArtIo *io = &r->io;
+    if (!(art_get(io, IRQ_STATUS) & 1u << slot)) return false;
     for (unsigned i = 0; i < r->slots[slot].count; ++i) {
-        const uint32_t value = get(r, RESULT + SET_BYTES*slot + COMMAND_BYTES*i);
+        const uint32_t value = art_get(io, RESULT + SET_BYTES*slot + COMMAND_BYTES*i);
         if (value == UINT32_MAX || (value & RESULT_DONE) != RESULT_DONE) return false;
     }
     return true;
@@ -66,23 +43,27 @@ static bool acknowledged(const struct ArtRsc *r, unsigned slot)
 // completion after a low power state.
 static bool quiesce(const struct ArtRsc *r, unsigned slot)
 {
-    const uint32_t base = SET_BYTES*slot, control = get(r, CONTROL + base) & ~(uint32_t)CONTROL_TRIGGER;
-    if (!set(r, CONTROL + base, control) || !set(r, CONTROL + base, control & ~(uint32_t)CONTROL_ACTIVE) ||
-        !set(r, ENABLE + base, 0) || !set(r, WAIT + base, 0)) return false;
-    put(r, IRQ_CLEAR, 1u << slot);
-    return reaches(r, IRQ_STATUS, 1u << slot, 0);
+    const struct ArtIo *io = &r->io;
+    const uint32_t base = SET_BYTES*slot, control = art_get(io, CONTROL + base) & ~(uint32_t)CONTROL_TRIGGER;
+    if (!art_set(io, CONTROL + base, control) ||
+        !art_set(io, CONTROL + base, control & ~(uint32_t)CONTROL_ACTIVE) ||
+        !art_set(io, ENABLE + base, 0) || !art_set(io, WAIT + base, 0)) return false;
+    art_put(io, IRQ_CLEAR, 1u << slot);
+    return art_reaches(io, IRQ_STATUS, 1u << slot, 0);
 }
 
 static bool program(const struct ArtRsc *r, unsigned slot, const struct ArtCommand *commands, unsigned count)
 {
+    const struct ArtIo *io = &r->io;
     const uint32_t base = SET_BYTES*slot, mask = (1u << count) - 1;
-    if (!quiesce(r, slot) || !set(r, IRQ_ENABLE, get(r, IRQ_ENABLE) | 1u << slot)) return false;
+    if (!quiesce(r, slot) || !art_set(io, IRQ_ENABLE, art_get(io, IRQ_ENABLE) | 1u << slot)) return false;
     for (unsigned i = 0; i < count; ++i) {
         const uint32_t at = base + COMMAND_BYTES*i;
-        if (!set(r, MESSAGE + at, MESSAGE_WRITE) || !set(r, ADDRESS + at, commands[i].address) ||
-            !set(r, DATA + at, commands[i].value)) return false;
+        if (!art_set(io, MESSAGE + at, MESSAGE_WRITE) || !art_set(io, ADDRESS + at, commands[i].address) ||
+            !art_set(io, DATA + at, commands[i].value)) return false;
     }
-    return set(r, WAIT + base, mask) && set(r, ENABLE + base, mask) && set(r, CONTROL + base, CONTROL_ACTIVE);
+    return art_set(io, WAIT + base, mask) && art_set(io, ENABLE + base, mask) &&
+           art_set(io, CONTROL + base, CONTROL_ACTIVE);
 }
 
 static unsigned kind(uint32_t address) { return (address >> 16) & 7; }
@@ -93,29 +74,24 @@ static bool same_resource(uint32_t a, uint32_t b)
     return a == b || (kind(a) == ART_VRM && !((a ^ b) & 0xffff0));
 }
 
-enum ArtRscStatus art_rsc_open(struct ArtRsc *r, const struct ArtRscIo *io)
+enum ArtRscStatus art_rsc_open(struct ArtRsc *r, const struct ArtIo *io)
 {
-    if (!r || !io || !io->read32 || !io->write32 || !io->pause || !io->polls)
-        return ART_RSC_ARGUMENT;
+    if (!r) return ART_RSC_ARGUMENT;
     r->commands = 0;
-    const uint32_t version = (io->read32(io->context, DRV_ID) >> 16) & 0xff;
+    if (!art_io_bind(&r->io, io)) return ART_RSC_ARGUMENT;
+    const uint32_t version = (art_get(&r->io, DRV_ID) >> 16) & 0xff;
     if (version != 3 && version != 4) return ART_RSC_UNSUPPORTED;
-    const uint32_t config = io->read32(io->context, DRV_CONFIG);
+    const uint32_t config = art_get(&r->io, DRV_CONFIG);
     const unsigned sets = (config >> 12) & 0x3f, commands = config >> 27;
     if (sets < DRV_SETS || sets > 32 || commands < ART_VRM_COMMANDS || commands > ART_RSC_COMMANDS)
         return ART_RSC_UNSUPPORTED;
-    // Assigned one by one because a structure copy may call memcpy.
-    r->io.context = io->context;
-    r->io.read32 = io->read32;
-    r->io.write32 = io->write32;
-    r->io.pause = io->pause;
-    r->io.polls = io->polls;
     for (unsigned s = 0; s < ART_RSC_SLOTS; ++s) r->slots[s].state = FREE;
     r->commands = commands;
     return ART_RSC_OK;
 }
 
-enum ArtRscStatus art_rsc_vote(struct ArtRsc *r, const struct ArtCommand *commands, unsigned count)
+enum ArtRscStatus art_rsc_vote(struct ArtRsc *r, const struct ArtCommand *commands,
+                                     unsigned count)
 {
     if (!r || !r->commands || !commands || !count || count > r->commands) return ART_RSC_ARGUMENT;
     for (unsigned i = 0; i < count; ++i) {
@@ -150,8 +126,8 @@ enum ArtRscStatus art_rsc_vote(struct ArtRsc *r, const struct ArtCommand *comman
     r->slots[slot].state = SENT;
     r->slots[slot].count = count;
     for (unsigned i = 0; i < count; ++i) r->slots[slot].address[i] = commands[i].address;
-    put(r, CONTROL + SET_BYTES*slot, CONTROL_ACTIVE | CONTROL_TRIGGER);
-    if (!reaches(r, IRQ_STATUS, 1u << slot, 1u << slot) || !acknowledged(r, slot)) return ART_RSC_UNKNOWN;
+    art_put(&r->io, CONTROL + SET_BYTES*slot, CONTROL_ACTIVE | CONTROL_TRIGGER);
+    if (!art_reaches(&r->io, IRQ_STATUS, 1u << slot, 1u << slot) || !acknowledged(r, slot)) return ART_RSC_UNKNOWN;
     r->slots[slot].state = quiesce(r, slot) ? FREE : BROKEN;
     return ART_RSC_OK;
 }
