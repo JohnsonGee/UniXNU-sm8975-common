@@ -41,10 +41,12 @@ static inline void art_put(const struct ArtIo *io, uint32_t offset, uint32_t val
     io->write32(io->context, offset, value);
 }
 
+// An unclocked or unmapped block reads as all ones and never matches.
 static inline bool art_reaches(const struct ArtIo *io, uint32_t offset, uint32_t mask, uint32_t want)
 {
     for (uint32_t i = 0;; ++i) {
-        if ((art_get(io, offset) & mask) == want) return true;
+        const uint32_t value = art_get(io, offset);
+        if (value != UINT32_MAX && (value & mask) == want) return true;
         if (i == io->polls) return false;
         io->pause(io->context);
     }

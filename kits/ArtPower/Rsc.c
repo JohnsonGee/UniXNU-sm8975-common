@@ -44,8 +44,9 @@ static bool acknowledged(const struct ArtRsc *r, unsigned slot)
 static bool quiesce(const struct ArtRsc *r, unsigned slot)
 {
     const struct ArtIo *io = &r->io;
-    const uint32_t base = SET_BYTES*slot, control = art_get(io, CONTROL + base) & ~(uint32_t)CONTROL_TRIGGER;
-    if (!art_set(io, CONTROL + base, control) ||
+    const uint32_t base = SET_BYTES*slot, before = art_get(io, CONTROL + base);
+    const uint32_t control = before & ~(uint32_t)CONTROL_TRIGGER;
+    if (before == UINT32_MAX || !art_set(io, CONTROL + base, control) ||
         !art_set(io, CONTROL + base, control & ~(uint32_t)CONTROL_ACTIVE) ||
         !art_set(io, ENABLE + base, 0) || !art_set(io, WAIT + base, 0)) return false;
     art_put(io, IRQ_CLEAR, 1u << slot);
@@ -56,7 +57,9 @@ static bool program(const struct ArtRsc *r, unsigned slot, const struct ArtComma
 {
     const struct ArtIo *io = &r->io;
     const uint32_t base = SET_BYTES*slot, mask = (1u << count) - 1;
-    if (!quiesce(r, slot) || !art_set(io, IRQ_ENABLE, art_get(io, IRQ_ENABLE) | 1u << slot)) return false;
+    const uint32_t enabled = art_get(io, IRQ_ENABLE);
+    // Writing back a failed read would enable the interrupts of other owners.
+    if (enabled == UINT32_MAX || !quiesce(r, slot) || !art_set(io, IRQ_ENABLE, enabled | 1u << slot)) return false;
     for (unsigned i = 0; i < count; ++i) {
         const uint32_t at = base + COMMAND_BYTES*i;
         if (!art_set(io, MESSAGE + at, MESSAGE_WRITE) || !art_set(io, ADDRESS + at, commands[i].address) ||
@@ -127,7 +130,8 @@ enum ArtRscStatus art_rsc_vote(struct ArtRsc *r, const struct ArtCommand *comman
     r->slots[slot].count = count;
     for (unsigned i = 0; i < count; ++i) r->slots[slot].address[i] = commands[i].address;
     art_put(&r->io, CONTROL + SET_BYTES*slot, CONTROL_ACTIVE | CONTROL_TRIGGER);
-    if (!art_reaches(&r->io, IRQ_STATUS, 1u << slot, 1u << slot) || !acknowledged(r, slot)) return ART_RSC_UNKNOWN;
+    if (!art_reaches(&r->io, IRQ_STATUS, 1u << slot, 1u << slot) || !acknowledged(r, slot))
+        return ART_RSC_UNKNOWN;
     r->slots[slot].state = quiesce(r, slot) ? FREE : BROKEN;
     return ART_RSC_OK;
 }
