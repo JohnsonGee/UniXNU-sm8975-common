@@ -67,6 +67,11 @@ unsigned art_vrm_off(const struct ArtResource *resource, struct ArtCommand *out)
 unsigned art_arc_vote(const struct ArtResource *resource, uint32_t min_level, uint32_t max_level,
                          uint32_t level, struct ArtCommand *out);
 
+// Vote bandwidth in the units of the resource. Both zero drop the vote. The
+// request is committed at once, so send one resource per request.
+unsigned art_bcm_vote(const struct ArtResource *resource, uint32_t average, uint32_t peak,
+                         struct ArtCommand *out);
+
 #ifdef __cplusplus
 }
 #endif

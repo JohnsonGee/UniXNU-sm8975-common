@@ -65,6 +65,9 @@ int main(void)
         } else if (op == 'a') {
             const uint32_t low = word(), high = word(), level = word();
             commands(art_arc_vote(&r, low, high, level, out), out);
+        } else if (op == 'b') {
+            const uint32_t average = word(), peak = word();
+            commands(art_bcm_vote(&r, average, peak, out), out);
         } else {
             abort();
         }
@@ -78,7 +81,7 @@ int main(void)
         art_cmd_db_find(db, 1, "a", 0) != ART_DB_ARGUMENT ||
         art_vrm_on(0, &rail, 1000, ART_MODE_NONE, &out) ||
         art_vrm_on(&r, 0, 1000, ART_MODE_NONE, &out) || art_vrm_on(&r, &rail, 1000, ART_MODE_NONE, 0) ||
-        art_vrm_off(0, &out) || art_vrm_off(&r, 0) ||
+        art_bcm_vote(0, 1, 1, &out) || art_bcm_vote(&r, 1, 1, 0) || art_vrm_off(0, &out) || art_vrm_off(&r, 0) ||
         art_arc_vote(0, 0, 0, 0, &out) || art_arc_vote(&r, 0, 0, 0, 0)) abort();
     return ferror(stdout) || fflush(stdout);
 }
