@@ -1,0 +1,50 @@
+// Pin multiplexing, levels and edge interrupts of the TLMM.
+#pragma once
+#include "ArtCore/Io.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { ART_PINS = 226 };
+
+enum ArtPull { ART_PULL_NONE = 0, ART_PULL_DOWN = 1, ART_PULL_UP = 3 };
+enum ArtDrive { ART_PIN_INPUT, ART_PIN_LOW, ART_PIN_HIGH };
+
+struct ArtPin {
+    uint8_t function;   // 0 is GPIO, 1 to 10 select a peripheral
+    uint8_t milliamps;  // 2 to 16 in steps of 2
+    enum ArtPull pull;
+    enum ArtDrive drive;  // a peripheral drives its own pin, so use INPUT
+};
+
+// Private to the kit.
+struct ArtTlmm {
+    struct ArtIo io;
+    const uint8_t *pins;
+    unsigned count;
+};
+
+// Offsets are relative to the TLMM at 0xf000000. Some pins belong to the secure
+// world and touching them can stop the system. The board therefore lists the
+// pins it has traced, and every other pin is refused without an access. The
+// list must outlive the instance.
+bool art_tlmm_open(struct ArtTlmm *tlmm, const struct ArtIo *io, const uint8_t *pins, unsigned count);
+
+// An output level is latched before the pin starts to drive it.
+bool art_pin_set(const struct ArtTlmm *tlmm, unsigned pin, const struct ArtPin *config);
+// Change the level of a pin that is already a GPIO output.
+bool art_pin_write(const struct ArtTlmm *tlmm, unsigned pin, bool high);
+bool art_pin_read(const struct ArtTlmm *tlmm, unsigned pin, bool *high);
+
+// Route an edge of a GPIO input to the application processor. Older edges are
+// discarded, so read the level after arming. Acknowledge before servicing the
+// device, otherwise an edge during the service is lost.
+bool art_pin_arm(const struct ArtTlmm *tlmm, unsigned pin, bool falling);
+bool art_pin_disarm(const struct ArtTlmm *tlmm, unsigned pin);
+bool art_pin_pending(const struct ArtTlmm *tlmm, unsigned pin, bool *pending);
+bool art_pin_acknowledge(const struct ArtTlmm *tlmm, unsigned pin);
+
+#ifdef __cplusplus
+}
+#endif
