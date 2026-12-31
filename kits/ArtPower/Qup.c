@@ -15,11 +15,13 @@ static const struct {
     uint32_t bus[2];   // memory and register side of the wrapper
     uint32_t core[2];  // CORE and CORE_2X
 } wrappers[] = {{0x52008, 0xfu << 18, {0x23140, 0x23144}, {0x23148, 0x2315c}},
-                {0x52018, 0xfu << 22, {0x23548, 0x2354c}, {0x23550, 0x23564}}};
+                {0x52018, 0xfu << 22, {0x23548, 0x2354c}, {0x23550, 0x23564}},
+                {0x52010, 0xfu, {0x23298, 0x2329c}, {0x232a0, 0x232b4}}};
 static const struct { uint32_t branch, vote; uint8_t wrapper; } engines[ART_ENGINES] = {
     [ART_QUP4_SE0] = {0xa9004, 1u << 26, 1},
     [ART_QUP4_SE1] = {0xa9140, 1u << 27, 1},
-    [ART_QUP1_SE3] = {0x18290, 1u << 25, 0}};
+    [ART_QUP1_SE3] = {0x18290, 1u << 25, 0},
+    [ART_QUP2_SE4] = {0x1e504, 1u << 8, 2}};
 
 static bool usable(const struct ArtQup *q, unsigned engine)
 {
@@ -43,7 +45,7 @@ bool art_qup_open(struct ArtQup *q, const struct ArtIo *io)
 {
     if (!q) return false;
     q->io.read32 = 0;
-    q->added[0] = q->added[1] = q->active = 0;
+    q->added[0] = q->added[1] = q->added[2] = q->active = 0;
     return art_io_bind(&q->io, io);
 }
 
