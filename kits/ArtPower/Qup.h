@@ -26,12 +26,13 @@ bool art_qup4_open(struct ArtQup4 *qup, const struct ArtIo *io);
 
 // The QUP4 bandwidth vote must be acknowledged first because it feeds the core
 // clocks. True means that all five clocks run, so the engine registers may be
-// accessed. On failure the votes added by the call are withdrawn. A repeated
-// call restores and checks the votes.
+// accessed. On failure the votes added by the call are withdrawn. Call off to
+// confirm that. A repeated call restores and checks the votes.
 bool art_qup4_on(struct ArtQup4 *qup, unsigned engine);
 
 // Stop using the engine first. The wrapper stays on for the other engine and
-// firmware votes stay in place. False leaves the engine marked as active.
+// firmware votes stay in place. False means that a vote may remain, so call
+// again. An engine that is already off is accepted.
 bool art_qup4_off(struct ArtQup4 *qup, unsigned engine);
 
 // Read the frequency levels prepared by the firmware and select one for a bus

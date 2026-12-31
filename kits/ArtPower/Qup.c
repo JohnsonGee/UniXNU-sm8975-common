@@ -53,7 +53,9 @@ bool art_qup4_on(struct ArtQup4 *q, unsigned engine)
         q->active |= 1u << engine;
         return true;
     }
-    art_put(io, VOTES, before);
+    // Remember votes that cannot be withdrawn now. They must not pass for
+    // firmware votes later.
+    if (!art_set(io, VOTES, before)) q->added |= wanted & ~before;
     return false;
 }
 
