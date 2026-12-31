@@ -8,9 +8,10 @@ POLLS = 4
 # The main touch pins of a board: SPI, reset, interrupt, supply and sync.
 SPI, RESET, IRQ, SUPPLY, SYNC = (48, 49, 50, 51), 66, 158, 159, 223
 PINS = (*SPI, RESET, IRQ, SUPPLY, SYNC)
-NONE, DOWN, UP = 0, 1, 3
+NONE, DOWN, UP, I2C = 0, 1, 3, 4
 INPUT, LOW, HIGH = range(3)
 FUNCTION, OUTPUT, SHARED, OWNED = 15 << 2, 1 << 9, 1 << 11, 1 << 12
+STRONG = 1 << 13
 ENABLE, DETECT, TARGET_US = 1, 1 << 4, 3 << 8
 
 
@@ -71,7 +72,7 @@ class Tlmm:
         if self.dead or field == self.stuck:
             return
         if field == 0:
-            if (value ^ pin.control) & ~0x13ff:
+            if (value ^ pin.control) & ~(0x13ff | STRONG):
                 raise Violation("unknown control bits changed")
             pin.control = value
         elif field == 4:
@@ -118,14 +119,15 @@ class TlmmTest(Bridge):
         device = self.attach()
         for function in range(17):
             for milliamps in range(19):
-                for pull in range(5):
+                for pull in range(6):
                     for drive in range(4):
-                        valid = (function <= 10 and milliamps in range(2, 17, 2) and pull in (NONE, DOWN, UP) and
+                        valid = (function <= 10 and milliamps in range(2, 17, 2) and pull in (NONE, DOWN, UP, I2C) and
                                  drive <= HIGH and (not function or drive == INPUT))
                         before = device.pins[SYNC].control
                         self.assertEqual(self.set(SYNC, function, milliamps, pull, drive), int(valid))
                         after = device.pins[SYNC].control
-                        expected = (1 << 15 | pull | function << 2 | (milliamps // 2 - 1) << 6 |
+                        bias = UP | STRONG if pull == I2C else pull
+                        expected = (1 << 15 | bias | function << 2 | (milliamps // 2 - 1) << 6 |
                                     (OUTPUT if drive else 0)) if valid else before
                         self.assertEqual(after, expected)
 
@@ -252,7 +254,7 @@ class TlmmTest(Bridge):
             action = rng.randrange(4)
             if action == 0:
                 function = rng.choice((0, 0, 1, 10))
-                setting = (function, rng.randrange(2, 17, 2), rng.choice((NONE, DOWN, UP)),
+                setting = (function, rng.randrange(2, 17, 2), rng.choice((NONE, DOWN, UP, I2C)),
                            INPUT if function else rng.randrange(3))
                 self.assertEqual(self.set(pin, *setting), 1)
                 model[pin] = setting[0], setting[3]

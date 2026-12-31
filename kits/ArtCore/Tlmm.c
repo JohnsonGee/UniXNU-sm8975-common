@@ -5,6 +5,7 @@ enum {
     CONTROL = 0x0, LEVEL = 0x4, INTERRUPT = 0x8, STATUS = 0xc,
     PULL = 3, FUNCTION_SHIFT = 2, FUNCTION = 15 << 2, STRENGTH_SHIFT = 6, STRENGTH = 7 << 6, OUTPUT = 1 << 9,
     SHARED = 1 << 11, OWNED = 1 << 12,   // a pin shared with another processor and its claim
+    STRONG = 1 << 13,                    // selects the I2C pull-up
     INPUT_HIGH = 1 << 0, DRIVE_HIGH = 1 << 1,
     IRQ_ENABLE = 1 << 0, IRQ_POLARITY = 1 << 1, IRQ_EDGES = 3 << 2, IRQ_RISING = 1 << 2, IRQ_FALLING = 2 << 2,
     IRQ_DETECT = 1 << 4, IRQ_TARGETS = 7 << 8, IRQ_TARGET = 3 << 8
@@ -46,14 +47,15 @@ static bool drive(const struct ArtTlmm *t, unsigned pin, bool high)
 bool art_pin_set(const struct ArtTlmm *t, unsigned pin, const struct ArtPin *c)
 {
     if (!c || c->function > 10 || c->milliamps < 2 || c->milliamps > 16 || c->milliamps % 2 ||
-        (c->pull != ART_PULL_NONE && c->pull != ART_PULL_DOWN && c->pull != ART_PULL_UP) ||
+        (c->pull != ART_PULL_NONE && c->pull != ART_PULL_DOWN && c->pull != ART_PULL_UP &&
+         c->pull != ART_PULL_I2C) ||
         (unsigned)c->drive > ART_PIN_HIGH || (c->function && c->drive != ART_PIN_INPUT)) return false;
     uint32_t at, value;
     if (!load(t, pin, CONTROL, &at, &value)) return false;
     if (c->drive != ART_PIN_INPUT && !drive(t, pin, c->drive == ART_PIN_HIGH)) return false;
-    value &= ~(uint32_t)(PULL | FUNCTION | STRENGTH | OUTPUT);
-    value |= (uint32_t)c->pull | (uint32_t)c->function << FUNCTION_SHIFT |
-             (uint32_t)(c->milliamps/2 - 1) << STRENGTH_SHIFT;
+    value &= ~(uint32_t)(PULL | FUNCTION | STRENGTH | OUTPUT | STRONG);
+    value |= (c->pull == ART_PULL_I2C ? ART_PULL_UP | (uint32_t)STRONG : (uint32_t)c->pull) |
+             (uint32_t)c->function << FUNCTION_SHIFT | (uint32_t)(c->milliamps/2 - 1) << STRENGTH_SHIFT;
     if (c->drive != ART_PIN_INPUT) value |= OUTPUT;
     if (value & SHARED) value |= OWNED;
     return art_set(&t->io, at, value);

@@ -8,7 +8,10 @@ extern "C" {
 
 enum { ART_PINS = 226 };
 
-enum ArtPull { ART_PULL_NONE = 0, ART_PULL_DOWN = 1, ART_PULL_UP = 3 };
+enum ArtPull {
+    ART_PULL_NONE = 0, ART_PULL_DOWN = 1, ART_PULL_UP = 3,
+    ART_PULL_I2C = 4  // up, strong enough for an I2C bus without external resistors
+};
 enum ArtDrive { ART_PIN_INPUT, ART_PIN_LOW, ART_PIN_HIGH };
 
 struct ArtPin {
