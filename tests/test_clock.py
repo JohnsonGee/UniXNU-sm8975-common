@@ -1073,7 +1073,9 @@ class Clock(Bridge):
         self.assertEqual((self.rate("CAM_TOP_AHB", 80000000, 64), self.on("CAM_TOP_AHB")), (1, 1))
         device.stuck = {"CAM_CPHY_RX"}
         self.assertEqual((self.off("CAM_CSIPHY2"), self.on("CAM_CSIPHY0"), self.off("CAM_TOP_AHB")), (0, 0, 1))
-        self.assertEqual(self.forget("CAM_CSIPHY0"), 0)
+        # The clock that did not turn off gives up the rate later.
+        count = device.writes
+        self.assertEqual((self.forget("CAM_CSIPHY0"), device.writes), (1, count))
         self.check_sources("CAM_CPHY_RX")
         self.assertEqual(self.rate("CAM_CSIPHY0", 480000000, 64), 0)
         device.stuck = set()
@@ -1157,13 +1159,22 @@ class Clock(Bridge):
             votes = [device.get(register) for register in (PLL_VOTES, GATE_VOTES)]
             self.assertEqual((self.forget(name), self.rate(name, hz), self.on(name)), (1, 1, 1))
             count = device.writes
-            self.assertEqual((self.forget(name), device.writes), (0, count))
+            self.assertEqual((self.forget(name), device.writes), (1, count))
+            self.assertTrue(device.enabled(name))
             self.assertEqual((self.off(name), self.rate(name, hz)), (1, 1))
             self.assertEqual((self.forget(name), self.on(name), self.forget(name)), (1, 0, 1))
             self.assertEqual([device.get(register) for register in (PLL_VOTES, GATE_VOTES)], votes)
             for base in PLLS.values():
                 self.assertEqual((device.get(base) & 1, device.get(base + 4)), (0, 0))
         self.assertEqual(self.forget("UFS_AHB"), 0)
+        # Another clock of the root keeps the rate until it turns off.
+        device = self.attach()
+        self.assertEqual((self.rate("CAM_CSIPHY0", 480000000, 64), self.on("CAM_CSIPHY0")), (1, 1))
+        self.assertEqual((self.rate("CAM_CSIPHY1", 480000000, 64), self.forget("CAM_CSIPHY1")), (1, 1))
+        self.assertAlmostEqual(device.root("CAM_CPHY_RX"), 480000000, delta=600)
+        self.assertEqual(self.off("CAM_CSIPHY0"), 1)
+        for base in PLLS.values():
+            self.assertEqual((device.get(base) & 1, device.get(base + 4)), (0, 0))
         # A vote that was not taken back is still known.
         device = self.attach()
         votes = device.get(PLL_VOTES)
@@ -1206,7 +1217,7 @@ class Clock(Bridge):
             if ok and action in (self.rate, self.on):
                 self.assertAlmostEqual(device.root(root), rates[root], delta=600, msg=(name, hz))
                 self.assertTrue(action == self.rate or device.enabled(name))
-        self.assertGreater(failures, 250)
+        self.assertGreater(failures, 200)
         for name in used:
             while self.off(name):
                 pass

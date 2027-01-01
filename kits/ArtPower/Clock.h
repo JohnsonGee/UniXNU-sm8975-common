@@ -93,9 +93,10 @@ bool art_domain_off(struct ArtClocks *clocks, unsigned domain);
 // until a rate is set. Ask again, also for the old rate, or forget it.
 bool art_clock_rate(struct ArtClocks *clocks, unsigned clock, uint32_t hz, unsigned level);
 
-// Give up a rate that no clock uses, such as after one of its clocks failed to
-// turn on. Without this its PLL runs on, and the rails must stay. True means that
-// the root has no rate, false that it must be repeated or that a clock is on.
+// Give up a rate, such as after one of its clocks failed to turn on. Without this
+// its PLL runs on, and the rails must stay. True means that the root has no rate or
+// that another clock holds on to it, which gives it up when it has turned off.
+// After false ask again.
 bool art_clock_forget(struct ArtClocks *clocks, unsigned clock);
 bool art_clock_on(struct ArtClocks *clocks, unsigned clock);
 bool art_clock_off(struct ArtClocks *clocks, unsigned clock);

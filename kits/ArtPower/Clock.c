@@ -604,8 +604,9 @@ static bool branch_runs(const struct ArtIo *io, unsigned clock)
 
 bool art_clock_forget(struct ArtClocks *c, unsigned clock)
 {
-    if (!usable(c, clock) || !clocks[clock].root || !idle(c, clocks[clock].root, ART_CLOCKS)) return false;
-    return !c->rates[clocks[clock].root] || rate_drop(c, clocks[clock].root);
+    if (!usable(c, clock) || !clocks[clock].root) return false;
+    const unsigned root = clocks[clock].root;
+    return !c->rates[root] || !idle(c, root, ART_CLOCKS) || rate_drop(c, root);
 }
 
 bool art_clock_on(struct ArtClocks *c, unsigned clock)
