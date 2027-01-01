@@ -45,8 +45,8 @@ int main(void)
                 for (unsigned i = 0; i < ART_ARC_LEVELS; ++i)
                     if (i < r.level_count) printf(" %u", r.levels[i]);
                     else if (r.levels[i]) abort();
-                if (r.kind == ART_BCM) printf(" %u %u", r.unit, r.width);
-                else if (r.unit || r.width) abort();
+                if (r.kind == ART_BCM) printf(" %u %u %u", r.unit, r.width, r.domain);
+                else if (r.unit || r.width || r.domain) abort();
             }
             putchar('\n');
             free(db);

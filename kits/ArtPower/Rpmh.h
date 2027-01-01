@@ -30,8 +30,9 @@ struct ArtResource {
     uint32_t address;
     uint8_t kind, level_count;
     uint16_t levels[ART_ARC_LEVELS];  // ARC only, strictly ascending
-    uint32_t unit;                       // BCM only, both zero if not listed
+    uint32_t unit;                       // BCM only, zero if not listed, like the next two
     uint16_t width;
+    uint8_t domain;                      // votes of one clock domain are committed together
 };
 
 // db is a stable private copy of the AOP region. Names have at most eight

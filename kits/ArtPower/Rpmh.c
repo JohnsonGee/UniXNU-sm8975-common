@@ -83,6 +83,7 @@ enum ArtDbStatus art_cmd_db_find(const uint8_t *db, size_t bytes, const char *na
     const bool scaled = kind == ART_BCM && length >= 6;
     out->unit = scaled ? get32(db + at) : 0;
     out->width = scaled ? (uint16_t)get16(db + at + 4) : 0;
+    out->domain = kind == ART_BCM && length >= 7 ? db[at + 6] : 0;
     return ART_DB_OK;
 }
 

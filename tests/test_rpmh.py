@@ -80,6 +80,7 @@ def find(db, name):
         if any(b <= a for a, b in zip(listed, listed[1:])):
             return str(CORRUPT)
     scale = struct.unpack_from("<IH", db, at) if kind == BCM and length >= 6 else (0, 0)
+    scale += (db[at+6] if kind == BCM and length >= 7 else 0,)
     return " ".join([str(OK), f"{address:x}", str(kind), str(len(listed)),
                      *map(str, listed or (scale if kind == BCM else ()))])
 
@@ -158,8 +159,8 @@ class Rpmh(unittest.TestCase):
         self.expect(db, "full.lvl", "0 30020 3 32 " + " ".join(map(str, full)))
         self.expect(db, "L10B_E0", "0 40a00 4 0")
         self.expect(db, "vrm.wcal", "0 40b00 4 0")
-        self.expect(db, "SH0", "0 50004 5 0 300000 16")
-        self.expect(db, "SN0", "0 50008 5 0 0 0")
+        self.expect(db, "SH0", "0 50004 5 0 300000 16 1")
+        self.expect(db, "SN0", "0 50008 5 0 0 0 0")
         for name in ("L10B_E", "L10B_E00", "l10b_e0", "x"):
             self.expect(db, name, str(MISSING))
         for name in ("", "vrm.wcal1", "a" * 40):
