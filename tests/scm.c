@@ -40,7 +40,9 @@ static void arguments(void)
         struct ArtScm *s = i ? &scm : 0;
         require(!art_pas_supported(s, 1) && !art_pas_init_image(s, 1, 0x1000));
         require(!art_pas_mem_setup(s, 1, 0x1000, 1) && !art_pas_auth_and_reset(s, 1));
-        require(!art_pas_shutdown(s, 1));
+        require(!art_pas_shutdown(s, 1) && !art_scm_gpu_aperture(s, 1));
+        if (s) s->x[0] = (uint64_t)-4;  // from a call before it closed
+        require(art_scm_gpu_registers(s, 1) == ART_SCM_FAILED);
     }
 }
 
@@ -50,7 +52,7 @@ int main(void)
     struct ArtScm scm = {0};
     char op;
     while (scanf(" %c", &op) == 1) {
-        bool ok;
+        uint32_t ok;
         if (op == 'o') {
             const struct ArtMonitor monitor = {&cookie, monitor_call, pause_once};
             ok = art_scm_open(&scm, &monitor);
@@ -62,6 +64,8 @@ int main(void)
             else if (op == 'm') ok = art_pas_mem_setup(&scm, processor, first, second);
             else if (op == 'a') ok = art_pas_auth_and_reset(&scm, processor);
             else if (op == 'x') ok = art_pas_shutdown(&scm, processor);
+            else if (op == 'g') ok = art_scm_gpu_registers(&scm, processor);
+            else if (op == 'c') ok = art_scm_gpu_aperture(&scm, processor);
             else abort();
         }
         printf("= %x %" PRIx64 " %" PRIx64 "\n", ok, scm.x[0], scm.x[1]);

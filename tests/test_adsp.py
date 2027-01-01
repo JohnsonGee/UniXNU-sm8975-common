@@ -111,7 +111,7 @@ class World(Secure):
             step = "checked"
         elif function == SETUP:
             self.expect(processor, "checked")
-            if arguments[1:] != (PLACES[processor][1], self.images[processor][1]):
+            if arguments[1:3] != (PLACES[processor][1], self.images[processor][1]):
                 raise Violation("memory")
             step = "placed"
         else:

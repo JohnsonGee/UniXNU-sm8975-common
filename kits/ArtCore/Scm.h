@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2027, JohnsonGee
 
-// Calls into the secure world, and its peripheral authentication service (PAS),
-// which checks the firmware of another processor and starts it.
+// Calls into the secure world. Most are for its peripheral authentication service
+// (PAS), which checks the firmware of another processor and starts it.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -51,6 +51,17 @@ bool art_pas_auth_and_reset(struct ArtScm *scm, uint32_t processor);
 // Stop the processor and take its memory back. Call it after every failure of
 // the steps above. Until it returns true the memory must not be touched.
 bool art_pas_shutdown(struct ArtScm *scm, uint32_t processor);
+
+enum ArtScmResult { ART_SCM_FAILED, ART_SCM_DONE, ART_SCM_UNSUPPORTED };
+
+// Let the secure world set the GPU registers that only it can write. Once per
+// boot, with both power domains and the GMU clock on and before the GMU gets its
+// firmware. The bits of request depend on the GPU. The vendor driver goes on if
+// the secure world does not support this.
+enum ArtScmResult art_scm_gpu_registers(struct ArtScm *scm, uint32_t request);
+
+// Let the GPU switch the page table of one context bank of its SMMU by itself.
+bool art_scm_gpu_aperture(struct ArtScm *scm, uint32_t context);
 
 #ifdef __cplusplus
 }
