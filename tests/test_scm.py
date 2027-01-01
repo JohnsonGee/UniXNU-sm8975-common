@@ -5,12 +5,13 @@
 import itertools
 import unittest
 
-from bridge import Bridge, Violation
+from bridge import ONES, Bridge, Violation
 
 INTERRUPTED, SLEEP, WAKE = 1, 2, 3
 BUSY, UNKNOWN, FAILED = -12 & 2**64 - 1, -1 & 2**64 - 1, -2 & 2**64 - 1
 SUPPORTED, INIT, SETUP, AUTH, SHUTDOWN = 0x42000207, 0x42000201, 0x42000202, 0x42000205, 0x42000206
 AVAILABLE, WOKEN, RESUME, EVENT = 0x42000601, 0x42002401, 0x42002402, 0x42002403
+APERTURE, REGISTERS = 0x42000c1b, 0x42002801
 ADSP, GPU = 1, 13
 METADATA, REGION, BYTES = 0x8_81235000, 0xa1381000, 0x5f00000
 STEPS = (("i", INIT, METADATA), ("m", SETUP, REGION, BYTES), ("a", AUTH))
@@ -22,7 +23,8 @@ class Secure:
     def __init__(self):
         self.time = 0
         self.processors = {ADSP, GPU}
-        self.functions = {n & 0x3fffffff for n in (AVAILABLE, SUPPORTED, INIT, SETUP, AUTH, SHUTDOWN)}
+        self.functions = {n & 0x3fffffff for n in (
+            AVAILABLE, SUPPORTED, INIT, SETUP, AUTH, SHUTDOWN, APERTURE, REGISTERS)}
         self.answers = {}        # function: x0 and x1 in place of success
         self.turns = []          # what the next calls do before they end
         self.events = []         # pauses until a queue wakes up, and the kind of event
@@ -49,7 +51,7 @@ class Secure:
             self.open = None
             answer = self.work(sent, call)
         else:
-            if x[5:] != (0, 0, 0):
+            if x[6:] != (0, 0):
                 raise Violation(f"extra arguments {x}")
             answer = self.run(x)
         # The other registers hold leftovers.
@@ -57,7 +59,7 @@ class Secure:
 
     def run(self, sent):
         call = sent
-        function, kinds, *arguments = sent[:5]
+        function, kinds, *arguments = sent[:6]
         if function == EVENT:
             if kinds or any(arguments):
                 raise Violation("arguments of an event")
@@ -91,8 +93,8 @@ class Secure:
                     self.slept = self.time
                 return turn, queue, number, 1
             return turn, *rest
-        self.log.append(call[:5])
-        return self.finish(*call[:5])
+        self.log.append(call[:6])
+        return self.finish(*call[:6])
 
     def event(self):
         if not self.events:
@@ -110,10 +112,12 @@ class Secure:
             return self.answers[function]
         if function & 0x3fffffff not in self.functions:
             return UNKNOWN, 0
-        if kinds != {INIT: 0x82, SETUP: 3}.get(function, 1) or any(arguments[kinds & 15:]):
+        if kinds != {INIT: 0x82, SETUP: 3, APERTURE: 4}.get(function, 1) or any(arguments[kinds & 15:]):
             raise Violation(f"argument types {kinds:#x}")
         if function == AVAILABLE:
             return 0, int(arguments[0] in self.functions)
+        if function in (APERTURE, REGISTERS):
+            return 0, 7
         if function == SUPPORTED:
             return 0, int(arguments[0] in self.processors)
         return (0, 0) if arguments[0] in self.processors else (0, 2)
@@ -136,9 +140,9 @@ class ScmTest(Bridge):
                 self.assertEqual(self.call(op, processor, *arguments), [1, 0, 0])
             self.assertEqual(self.call("x", processor), [1, 0, 0])
             self.assertEqual(device.log, [
-                (AVAILABLE, 1, SUPPORTED & 0x3fffffff, 0, 0), (SUPPORTED, 1, processor, 0, 0),
-                (INIT, 0x82, processor, METADATA, 0), (SETUP, 3, processor, REGION, BYTES),
-                (AUTH, 1, processor, 0, 0), (SHUTDOWN, 1, processor, 0, 0)])
+                (AVAILABLE, 1, SUPPORTED & 0x3fffffff, 0, 0, 0), (SUPPORTED, 1, processor, 0, 0, 0),
+                (INIT, 0x82, processor, METADATA, 0, 0), (SETUP, 3, processor, REGION, BYTES, 0),
+                (AUTH, 1, processor, 0, 0, 0), (SHUTDOWN, 1, processor, 0, 0, 0)])
             device.log.clear()
         self.assertEqual(device.time, 0)
 
@@ -174,6 +178,36 @@ class ScmTest(Bridge):
             device.answers.clear()
             self.assertEqual(self.call(op, ADSP, *arguments), [1, 0, 0])
         self.assertEqual(device.time, 0)
+
+    def test_gpu(self):
+        device = self.attach()
+        device.turns = [[INTERRUPTED], [SLEEP, 1, 5]]
+        device.events = [(0, 1, 1)]
+        self.assertEqual((self.call("g", 15), self.call("c", 4), self.call("c", 255)), ([1, 0, 7],)*3)
+        self.assertEqual(device.log, [(REGISTERS, 1, 15, 0, 0, 0), (APERTURE, 4, 0xffff0004, ONES, ONES, ONES),
+                                      (APERTURE, 4, 0xffff00ff, ONES, ONES, ONES)])
+        entries = device.entries
+        for context in (256, 0x10005, ONES):
+            self.assertEqual(self.call("c", context)[0], 0)
+        self.assertEqual(device.entries, entries)
+        for answer, result in ((-4 & 2**64 - 1, 2), (-4 & ONES, 2), (UNKNOWN, 0), (FAILED, 0), (4, 0), (BUSY, 0)):
+            device.answers = {REGISTERS: (answer, 0), APERTURE: (answer, 0)}
+            self.assertEqual((self.call("g", 15), self.call("c", 5)), ([result, answer, 0], [0, answer, 0]))
+
+    def test_busy_aperture(self):
+        """The vendor driver asks once more after the usual repetitions."""
+        device = self.attach()
+        for times, done in ((21, 1), (22, 1), (43, 1), (44, 0)):
+            device.time = 0
+            device.turns = [[BUSY, 9]] * times
+            self.assertEqual(self.call("c", 5), [1, 0, 7] if done else [0, BUSY, 9])
+            self.assertEqual((device.time, device.turns), (30*(times - (times > 21) - (times > 43)), []))
+        entries = device.entries
+        device.turns = [[FAILED, 0]]
+        self.assertEqual((self.call("c", 5)[0], device.entries - entries), (0, 1))
+        # It closes while the second try sleeps.
+        device.turns = [[BUSY, 9]] * 22 + [[SLEEP, 4, 0x77]]
+        self.assertEqual((self.call("c", 5), self.call("c", 5)[0], self.call("g", 15)[0]), ([0, SLEEP, 4], 0, 0))
 
     def test_bad_memory(self):
         device = self.attach()
@@ -217,7 +251,7 @@ class ScmTest(Bridge):
             device.events = [(0, 9, 1), (0, 4, 0), (0, 4, 3), (delay, 4, kind)]
             self.assertEqual(self.call("a", ADSP), [1, 0, 0])
             self.assertEqual((device.time, device.events), (max(delay, 3), []))
-            self.assertEqual(device.log, [(AUTH, 1, ADSP, 0, 0)])
+            self.assertEqual(device.log, [(AUTH, 1, ADSP, 0, 0, 0)])
 
     def test_sleep_mixed(self):
         device = self.attach()
@@ -226,7 +260,7 @@ class ScmTest(Bridge):
         device.events = [(3, 1, 1), (4, 1, 2), (0, 1, 1)]
         self.assertEqual(self.call("m", GPU, REGION, BYTES), [1, 0, 0])
         self.assertEqual((device.turns, device.events, device.time), ([], [], 37))
-        self.assertEqual(device.log, [(SETUP, 3, GPU, REGION, BYTES)])
+        self.assertEqual(device.log, [(SETUP, 3, GPU, REGION, BYTES, 0)])
 
     def test_never_woken(self):
         device = self.attach()
