@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 #include "ArtPower/Rsc.h"
 
 // Major versions 3 and 4 share these offsets. DRV 2 owns eight command sets:

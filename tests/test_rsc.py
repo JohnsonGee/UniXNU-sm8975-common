@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
 """Run the RSC kit against a simulated controller that rejects illegal register sequences."""
 import random
 import unittest

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
 """Compare the RPMh kit with an independent model on synthetic command databases."""
 from pathlib import Path
 import random

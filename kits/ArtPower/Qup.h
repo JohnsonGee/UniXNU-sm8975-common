@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // Clocks of the serial engines that boards use behind QUP wrappers 1 to 4.
 #pragma once
 #include "ArtCore/Io.h"

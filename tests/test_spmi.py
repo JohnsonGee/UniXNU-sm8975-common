@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
 """Run the PMIC GPIO kit against a simulated SPMI arbiter."""
 import itertools
 import unittest

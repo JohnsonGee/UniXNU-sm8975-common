@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // Command database lookups and RPMh vote encoding.
 // Pure computation. The RSC owner submits the commands and tracks completion.
 #pragma once
