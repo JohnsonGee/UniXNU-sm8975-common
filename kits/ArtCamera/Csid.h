@@ -45,8 +45,8 @@ struct ArtCapture {
     uint32_t pages[ART_CAPTURE_BUFFERS];  // buffers of the hardware in units of 256 bytes, oldest first
     uint32_t bytes, address, before, started, ended, lost, errors[ART_CAPTURE_ERRORS], ignored[3];
     // All buffers, and how many of them, counted from the oldest, the write
-    // master was given, took, finished for certain, and had to finish before the
-    // last start of an image.
+    // master was given, took, finished for certain, and had left before the last
+    // start of an image.
     uint8_t count, queued, taken, over, left;
     uint8_t damaged;  // mask of buffers
     uint8_t state;
@@ -69,7 +69,8 @@ bool art_capture_identify(const struct ArtCapture *capture, uint32_t versions[2]
 // whose first 1 MiB the vendor driver reserves for something else. Nothing stops
 // a source that sends more lines than described. The owner must therefore map
 // the buffers only, with unmapped space after each of them. Two to eight buffers
-// are taken. Three or more avoid that the hardware runs out. True means that the
+// are taken. Three or more avoid that the hardware runs out. The limit of io must
+// allow 100 ms for the reset, like the vendor driver. True means that the
 // settings read back, apart from the prefetch limit, which is all ones. Without
 // an access, false leaves the buffers alone. Otherwise only stop is allowed, and
 // the buffers may be in use until it succeeds. A capture that runs has to be
@@ -82,10 +83,11 @@ bool art_capture_start(struct ArtCapture *capture, const struct ArtCsiStream *st
 // counts since the start. A count may miss images between two calls. Buffers
 // come back in the order of their use, one per call, and only after the write
 // master has moved on to a newer address and has reported the end of the image,
-// or after one more whole image. The last buffer therefore stays until another
+// or after two more whole images. The last buffer therefore stays until another
 // image begins or stop succeeds. An error does not name its image, so the
-// buffers around it come back as DAMAGED too. Once an end is lost, later ends
-// cannot be told apart either, and buffers come back one image later.
+// buffers around it come back as DAMAGED too. Once an end is lost, or while the
+// hardware runs out of buffers, an end may be that of an earlier image, and
+// buffers come back one image later.
 enum ArtCaptureResult art_capture_next(struct ArtCapture *capture, struct ArtCaptureReport *report);
 
 // Give a buffer to a running capture, for example one that came back. It must

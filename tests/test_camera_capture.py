@@ -1,4 +1,5 @@
 """Run the camera capture kit against a simulated receiver, write master and test generator."""
+import itertools
 import random
 import subprocess
 import tempfile
@@ -66,10 +67,11 @@ class Camera:
 
     The address register shows the buffer that the write master took. With
     late set it shows the last finished one instead, because the name of the
-    register in the vendor driver leaves that open."""
+    register in the vendor driver leaves that open. With keeps set a reset stops
+    the path but leaves the settings alone, because nothing says what it clears."""
 
-    def __init__(self, late=False):
-        self.late = late
+    def __init__(self, late=False, keeps=False):
+        self.late, self.keeps = late, keeps
         self.stream = None
         self.status = dict.fromkeys(EVENTS, 0)
         self.masks = {mask: 0 for mask, _, _ in EVENTS.values()}
@@ -201,7 +203,8 @@ class Camera:
 
     def reset(self):
         self.resetting = None
-        self.r.update({LINK: 0, CHECKS: 0, PATH: 0, RUN: 0, PACKING: 0})
+        if not self.keeps:
+            self.r.update({LINK: 0, CHECKS: 0, PATH: 0, RUN: 0, PACKING: 0})
         self.updated = False
         # Writes under way still finish.
         self.active = False
@@ -289,6 +292,8 @@ class Camera:
         if offset == RUN and value:
             self.only(value, 1)
             self.check()
+        elif offset == PATH and value >> 31 and self.r[RUN]:
+            raise Violation("the path runs before it knows its buffers")
         elif offset == WRITER:
             if self.running or value not in (0, 0x10001):
                 raise Violation("change of a write master in use, or to a mode that is not known")
@@ -374,9 +379,9 @@ class Camera:
 class CaptureTest(Bridge):
     source, harness = "ArtCamera/Csid.c ArtCamera/Tpg.c", "camera_capture.c"
 
-    def attach(self, stream=None, late=False, buffers=3):
+    def attach(self, stream=None, late=False, buffers=3, keeps=False):
         # One process serves all devices of a test.
-        device = self.device = Camera(late) if self.kit else self.start(Camera(late))
+        device = self.device = Camera(late, keeps) if self.kit else self.start(Camera(late, keeps))
         device.stream = stream or Stream()
         size = -(-device.stream.size // 256)*256
         # Each buffer has free space behind it.
@@ -433,7 +438,7 @@ class CaptureTest(Bridge):
 
     def test_images(self):
         for late in (False, True):
-            for count in (2, 3, 5, 8):
+            for count in (3, 5, 8):
                 device = self.attach(late=late, buffers=count)
                 self.assertEqual(self.begin(device), 1)
                 self.assertEqual(self.next(device), (NOTHING, 0))
@@ -457,6 +462,21 @@ class CaptureTest(Bridge):
                     self.assertEqual((self.started, self.ended, self.lost, any(self.errors)), (i + 2, i + 1, 0, False))
                 self.assertEqual(self.finish(device), 1)
                 self.works(device)
+
+    def test_two_buffers(self):
+        """A buffer comes back with the end of the next image, in time for the one after it."""
+        device = self.attach(buffers=2)
+        self.assertEqual(self.begin(device), 1)
+        back = []
+        for _ in range(12):
+            for event in (device.start, device.take), (device.finish, device.report):
+                for step in event:
+                    step()
+                result, buffer = self.next(device)
+                if buffer:
+                    back.append((result, device.memory[buffer]))
+                    self.assertEqual(self.give(device, buffer), 1)
+        self.assertEqual(back, [(DONE, i) for i in range(1, 12)])
 
     def test_settings(self):
         """The simulated device compares the registers with the arguments."""
@@ -644,6 +664,37 @@ class CaptureTest(Bridge):
             self.assertEqual(self.next(device), (want, buffer))
         self.assertEqual((self.started, self.ended, self.lost), (4, 3, 1))
 
+    def test_give_in_time(self):
+        """The last buffer is taken, and then written again, at any point of the call that gives a new one."""
+        for moment in range(1, 12):
+            device = self.attach()
+            a, b, c = self.buffers
+            self.assertEqual(self.begin(device), 1)
+            device.start()
+            device.take()
+            self.assertEqual(self.next(device), (NOTHING, 0))
+            device.image_ends_and_next_begins()
+            self.assertEqual(self.next(device), (DONE, a))
+            device.finish()
+            moment += device.accesses
+
+            def between():
+                if device.accesses == moment:
+                    for _ in range(2):
+                        device.start()
+                        device.take()
+                        if device.current == c and len(device.history[c]) == 1:
+                            device.report()
+                            device.finish()
+            device.between = between
+            self.assertEqual(self.give(device, a), 1)
+            back = []
+            for step in (device.report, device.finish, device.start, device.take)*2:
+                back.append(self.next(device)[1])
+                step()
+            # Whatever comes back is no longer in use. The device checks that.
+            self.assertEqual(next(buffer for buffer in back if buffer), b)
+
     def test_late_errors(self):
         """An error that comes with the end of an image is not too late for the result."""
         for status, bit in ((0x1b0, CHECKSUM), (0x1c0, 0x8), (0x224, 0x10000000)):
@@ -704,7 +755,7 @@ class CaptureTest(Bridge):
             self.assertEqual([r for r, _ in back[5:]], [DONE]*(len(back) - 5))
 
     def test_many_lost_ends(self):
-        """Losses do not add up. Each buffer comes back two images later at most."""
+        """Losses do not add up. Each buffer comes back three images later at most."""
         for late in (False, True):
             rng = random.Random(1)
             device = self.attach(late=late, buffers=5)
@@ -723,7 +774,7 @@ class CaptureTest(Bridge):
                 for result, buffer in back:
                     if buffer:
                         written = device.memory[buffer]
-                        self.assertGreaterEqual(written, image - 2 - late)
+                        self.assertGreaterEqual(written, image - 3 - late)
                         if written in lost:
                             self.assertEqual(result, DAMAGED)
                         elif not {written - 1, *range(written, written + 2 + late)} & lost:
@@ -732,15 +783,50 @@ class CaptureTest(Bridge):
                 self.assertGreaterEqual(len(device.held), 2)
 
     def test_no_end_at_all(self):
-        """Buffers still come back, one image later and never as good."""
+        """Buffers still come back, after two more images and never as good."""
         device = self.attach(buffers=4)
         self.assertEqual(self.begin(device), 1)
         results = []
-        for _ in range(4):
+        for _ in range(5):
             device.image(lose=True)
             results.append(self.next(device))
-        self.assertEqual(results, [(NOTHING, 0)]*2 + [(DAMAGED, b) for b in self.buffers[:2]])
-        self.assertEqual((self.started, self.ended, self.lost), (4, 0, 3))
+        self.assertEqual(results, [(NOTHING, 0)]*3 + [(DAMAGED, b) for b in self.buffers[:2]])
+        self.assertEqual((self.started, self.ended, self.lost), (5, 0, 4))
+
+    def test_sequences(self):
+        """Each letter is a start, a taken address, the finish of the lines, a report of the end, damage, a look at the
+        news or a buffer given back. The device refuses a buffer that comes back early."""
+        for count, steps, wanted in (
+                # The end of the first image is reported after the second has begun, so it counts as lost at first.
+                (3, "STFSTNRNFSTN", "-X-"),
+                # The next address is taken before the end is reported, or before the next image shows its start.
+                (4, "STNFTNRNSNFTNRN", "--D--D"),
+                # A start that was seen late does not release the buffer of its own image.
+                (3, "TSFTNSN", "--"),
+                (4, "STNFTSFTNSNNRN", "----X"),
+                # Nor does one that was seen before an older buffer came back.
+                (3, "TSFTNRSFTNSN", "-X-"),
+                # The last buffer is written again before or while a new one is queued. Its first end is not its last.
+                (2, "TSNFRTSFTNGNRSFTN", "-D--"),
+                (2, "TSNFRTSFNTSRFNGTN", "-D--"),
+                (2, "TNSFRTSFNTGRSFTN", "-D-"),
+                # A lost end does not clear the damage of an image that has one.
+                (2, "STCNFRSNTFSN", "--X")):
+            device = self.attach(buffers=count)
+            self.assertEqual(self.begin(device), 1)
+            actions = {"S": device.start, "T": device.take, "F": device.finish, "R": device.report,
+                       "C": lambda: device.latch(0x1b0, CHECKSUM)}
+            results, back = "", []
+            for step in steps:
+                if step == "N":
+                    result, buffer = self.next(device)
+                    results += "-DX"[result]
+                    back += [buffer] if buffer else []
+                elif step == "G":
+                    self.assertEqual(self.give(device, back.pop(0)), 1)
+                else:
+                    actions[step]()
+            self.assertEqual(results, wanted, steps)
 
     def test_start_is_no_pass(self):
         """A start that was seen late does not stand for another image."""
@@ -989,6 +1075,33 @@ class CaptureTest(Bridge):
         device.sticky = TOP
         self.assertEqual(self.begin(device), 0)
 
+    def test_kept_settings(self):
+        """A reset may leave the path enabled. It must not run before the next start is ready."""
+        device = self.attach(keeps=True)
+        # Left behind by the firmware.
+        device.r.update({RUN: 1, PATH: 1 << 31, PACKING: 0x55, CHECKS: 0x55})
+        self.works(device)
+        self.assertEqual(self.begin(device), 1)
+        device.image()
+        device.fault = device.accesses + 1
+        self.assertEqual(self.finish(device), 1)
+        self.assertEqual(device.lost_writes, [RUN])
+        device.lost_writes.clear()
+        self.works(device)
+
+    def test_lost_run(self):
+        """A path that was not switched on is no success."""
+        device = self.attach()
+        self.assertEqual(self.begin(device), 1)
+        last = len(device.log) - device.log[::-1].index((RUN, True))
+        device = self.attach()
+        device.fault = last
+        self.assertEqual(self.begin(device), 0)
+        self.assertEqual(device.lost_writes, [RUN])
+        self.assertEqual(self.finish(device), 1)
+        device.lost_writes.clear()
+        self.works(device)
+
     def scenario(self, device):
         """Results of a short capture."""
         results = [self.begin(device)]
@@ -1007,10 +1120,10 @@ class CaptureTest(Bridge):
         device = self.attach()
         good = self.scenario(device)
         self.assertEqual(good, [1, NOTHING, DONE, 1, DONE, 1])
-        for stays in (False, True):
+        for stays, keeps in itertools.product((False, True), repeat=2):
             for fault in range(1, device.accesses + 1):
-                with self.subTest(stays=stays, access=device.log[fault - 1]):
-                    other = self.attach()
+                with self.subTest(stays=stays, keeps=keeps, access=device.log[fault - 1]):
+                    other = self.attach(keeps=keeps)
                     other.fault, other.stays = fault, stays
                     results = self.scenario(other)
                     if stays:
@@ -1037,12 +1150,13 @@ class CaptureTest(Bridge):
                 result = self.next(device)
             return device, before, result
 
-        for images, normal, count in ((1, (NOTHING, 0), 11), (2, (DONE, 0x80000000), 17)):
+        for images, normal, count in ((1, (NOTHING, 0), 12), (2, (DONE, 0x80000000), 17)):
             device, before, result = last_poll(images)
             self.assertEqual(result, normal)
             log = device.log[:]
             # A check after a write is repeated and may fail once.
-            reads = [i for i in range(before, len(log)) if not log[i][1] and (i == before or not log[i - 1][1])]
+            reads = [i for i in range(before, len(log))
+                     if not log[i][1] and (i == before or not log[i - 1][1] or log[i][0] == IN_USE)]
             self.assertEqual(len(reads), count)
             ends = log.index((ENDS, False), before)
             for read in reads:
@@ -1075,7 +1189,7 @@ class CaptureTest(Bridge):
                 device = self.attach()
                 device.stuck = register, 1 << bit
                 self.assertEqual(self.begin(device), 0, (hex(register), bit))
-                self.assertEqual(self.finish(device), register not in (0x184, MODE, PATH, WRITER))
+                self.assertEqual(self.finish(device), register not in (0x184, MODE, RUN, PATH, WRITER))
                 device.stuck = None
                 self.assertEqual(self.finish(device), 1)
                 self.works(device)
@@ -1137,11 +1251,15 @@ class CaptureTest(Bridge):
             device = self.attach(late=seed % 2, buffers=rng.choice((2, 3, 5)))
             self.assertEqual(self.begin(device), 1)
             pace, phase, bad = rng.choice((0.02, 0.1, 0.5)), 0, set()
+            # The address may change before the start of its image shows.
+            events = device.start, device.take, device.finish
+            if seed % 4 > 1:
+                events = device.take, device.start, device.finish
 
             def step():
                 nonlocal phase
                 if rng.random() < pace:
-                    (device.start, device.take, device.finish)[phase % 3]()
+                    events[phase % 3]()
                     phase += 1
                     if phase % 3 == 0 and rng.random() < 0.2:
                         device.latch(0x1b0, CHECKSUM)

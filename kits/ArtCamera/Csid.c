@@ -32,7 +32,7 @@ static const struct { uint16_t status, mask, clear; uint32_t wanted, fatal, dama
     {0x224, 0x228, 0x22c, STARTED, 0x2c1c6081, 0x12000000}};
 enum { SOURCES = sizeof(sources) / sizeof(*sources) };
 
-// Clients of the bus that broke a rule. Nothing known clears these registers.
+// Clients of the bus that broke a rule. The vendor driver never clears them.
 static const uint16_t offenders[] = {0x98b0, 0x98b8, 0x98c0};
 
 // The oldest buffers as a mask.
@@ -72,15 +72,12 @@ static bool reset(const struct ArtIo *io)
     return art_reaches(io, TOP, RESET_DONE, RESET_DONE);
 }
 
-// Queue addresses until two of them lie ahead of the one in use.
-static bool feed(struct ArtCapture *c)
+// Reset the receiver and turn everything off that the reset may have kept. The
+// write master goes last because it must not miss what it expects.
+static bool quiet(const struct ArtIo *io)
 {
-    for (; c->queued < c->count && c->queued < c->taken + AHEAD; ++c->queued) {
-        if (!art_set(&c->io, NEXT, c->pages[c->queued])) return false;
-        art_put(&c->io, UPDATE_ADDRESS, RDI0);
-        art_put(&c->io, UPDATE, 1);
-    }
-    return true;
+    art_put(io, PATH_RUN, 0);
+    return reset(io) && art_set(io, PATH_RUN, 0) && art_set(io, PATH, 0) && art_set(io, WRITER, 0);
 }
 
 // Take the report that the write master has finished an image.
@@ -94,6 +91,33 @@ static bool take_end(struct ArtCapture *c, bool *end)
     art_put(&c->io, ENDS_CLEAR, ENDED);
     art_put(&c->io, APPLY, 1);
     return art_reaches(&c->io, ENDS, ENDED, 0);
+}
+
+// Queue addresses until two of them lie ahead of the one in use.
+static bool feed(struct ArtCapture *c)
+{
+    const unsigned last = c->queued;
+    unsigned used = 0;
+    bool end;
+    if (last == c->count || last >= c->taken + AHEAD) return true;
+    for (; c->queued < c->count && c->queued < c->taken + AHEAD; ++c->queued) {
+        if (!art_set(&c->io, NEXT, c->pages[c->queued])) return false;
+        art_put(&c->io, UPDATE_ADDRESS, RDI0);
+        art_put(&c->io, UPDATE, 1);
+    }
+    if (!last) return true;
+    const uint32_t address = art_get(&c->io, IN_USE);
+    if (address == UINT32_MAX) return false;
+    while (used + 1 < last && c->pages[used] != address) ++used;
+    if (used + 1 < last) return true;
+    // Without another address the buffer that was the last may have been written
+    // again, so an end that was or will be reported may belong to an earlier
+    // image in it.
+    if (!take_end(c, &end)) return false;
+    c->open &= !end;
+    if (c->over == last) --c->over;
+    c->doubt = true;
+    return true;
 }
 
 // Find the address in use. Each one has to be seen, because one that was passed
@@ -152,18 +176,18 @@ static bool look(struct ArtCapture *c)
     if (damage) c->damaged |= oldest(c->taken + 1u);
     if (lost) c->damaged |= oldest(c->taken) & ~oldest(c->over);
     if (end) {
-        // It belongs to the buffer that was in use. That one is not finished if
-        // the end may be a late one, or if the new image may be in it again. A
-        // lost end and ends that are always late look the same from then on.
-        const bool unsure = before && (c->doubt || (start && c->taken == before));
-        finish(c, unsure ? before - 1u : before);
+        // It belongs to the buffer that was in use, or to the one before if the
+        // end of that one was still missing.
+        finish(c, before - (before && c->doubt));
+        c->doubt = false;
     }
-    c->doubt |= lost;
     if (start) {
-        // Another whole image has passed since these were left.
+        // Another whole image has passed since these were left. This start may
+        // be as old as the last look, so only what was left by then counts.
         finish(c, c->left);
-        c->left = c->taken ? c->taken - 1 : 0;
+        c->left = before ? before - 1 : 0;
     }
+    c->doubt |= c->over + 1u < c->taken;
     c->lost += lost;
     c->started += start;
     // Of a start and an end, the end comes first if an image was open.
@@ -202,7 +226,7 @@ static bool configure(struct ArtCapture *c, const struct ArtCsiStream *s)
 {
     const struct ArtIo *io = &c->io;
     const struct ArtCsiLink *l = &s->link;
-    if (!reset(io) || !art_set(io, WRITER, 0) || !art_set(io, INCREMENT, c->bytes >> 8)) return false;
+    if (!quiet(io) || !art_set(io, INCREMENT, c->bytes >> 8)) return false;
     for (unsigned i = 0; i < sizeof(writer) / sizeof(*writer); ++i)
         if (!art_set(io, writer[i].offset, writer[i].value)) return false;
     art_put(io, PREFETCH_END, UINT32_MAX);
@@ -290,17 +314,8 @@ enum ArtCaptureResult art_capture_next(struct ArtCapture *c, struct ArtCaptureRe
 bool art_capture_give(struct ArtCapture *c, uint64_t buffer)
 {
     if (!c || c->state != RUNNING || c->count == ART_CAPTURE_BUFFERS || !fits(c, buffer)) return false;
-    const bool starved = c->taken == c->count;
-    bool end, ok;
     c->pages[c->count++] = (uint32_t)(buffer >> 8);
-    ok = feed(c);
-    if (ok && starved) {
-        // Without another address the last buffer may be written again, so an
-        // end from before says nothing about it.
-        ok = take_end(c, &end);
-        c->open &= !end;
-        if (c->over == c->taken) --c->over;
-    }
+    const bool ok = feed(c);
     if (!ok) c->state = STUCK;
     return ok;
 }
@@ -309,10 +324,6 @@ bool art_capture_stop(struct ArtCapture *c)
 {
     if (!c || c->state == CLOSED) return false;
     if (c->state == IDLE) return true;
-    c->state = STUCK;
-    // The write master goes last because it must not miss what it expects.
-    art_put(&c->io, PATH_RUN, 0);
-    if (!reset(&c->io) || !art_set(&c->io, PATH, 0) || !art_set(&c->io, WRITER, 0)) return false;
-    c->state = IDLE;
-    return true;
+    c->state = quiet(&c->io) ? IDLE : STUCK;
+    return c->state == IDLE;
 }
