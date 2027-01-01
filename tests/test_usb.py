@@ -34,13 +34,14 @@ BUSY = 1 << 6
 
 # The same for the controller and its glue
 ROLE, USER, IDENTITY, RELEASE, CONFIG2, CONFIG3 = 0xc110, 0xc11c, 0xc120, 0xc1a0, 0xc200, 0xc2c0
-DEVICE, TIMER, CLOCK, VBUS2, VBUS3, EVENTS, MASKS = 0xc704, 0xd010, 0xf8808, 0xf8810, 0xf8830, 0xf8858, 0xf885c
+DEVICE, STATUS, TIMER, CLOCK, VBUS2, VBUS3 = 0xc704, 0xc70c, 0xd010, 0xf8808, 0xf8810, 0xf8830
+EVENTS, MASKS = 0xf8858, 0xf885c
 RUN, SOFT_RESET, REQUEST = 1 << 31, 1 << 30, 0xf << 5
 ASLEEP2, ASLEEP3, WAKE = 1 << 6 | 1 << 8, 1 << 17 | 1 << 27, 0x300c
-CLOCK_OFF, OWN = 1 << 8, 9
+CLOCK_OFF, UTMI = 1 << 8, 9
 CONTROLLER = {ROLE: (0x30c11004, 3 << 12), USER: (0x1004018a, 1 << 8), CONFIG2: (0x00102540, ASLEEP2),
               CONFIG3: (0x0a0e0002, ASLEEP3), DEVICE: (0x00f001a0, RUN | SOFT_RESET | REQUEST),
-              TIMER: (0x12345678, 0xff00ff), CLOCK: (0x40, CLOCK_OFF | OWN), VBUS2: (0x0c008002, 1 << 20),
+              TIMER: (0x12345678, 0xff00ff), CLOCK: (0x40, CLOCK_OFF | UTMI), VBUS2: (0x0c008002, 1 << 20),
               VBUS3: (0x00010001, 1 << 24), EVENTS: (0x2004, 0x2004), MASKS: (0x301d, WAKE)}
 USB30, USB31, USB32 = 0x5533, 0x3331, 0x3332
 V170, V180, V190, V200 = 0x3137302a, 0x3138302a, 0x3139302a, 0x3230302a
@@ -98,9 +99,9 @@ class Hardware:
         self.r[CORE + CLOCK] = clock
         self.core_on, self.halted, self.resetting, self.quiet = True, True, None, 0
 
-    def drive(self):
-        """What the driver of the operating system leaves behind."""
-        self.r[CORE + DEVICE] |= RUN
+    def drive(self, running=1):
+        """What the driver of the operating system leaves behind. It may have asked for a stop without a wait."""
+        self.r[CORE + DEVICE] = self.r[CORE + DEVICE] & ~RUN | running << 31
         self.r[CORE + CONFIG2] |= ASLEEP2
         self.r[CORE + CONFIG3] |= ASLEEP3
         self.halted = False
@@ -262,16 +263,18 @@ class Hardware:
         value = self.r[CORE + CLOCK]
         if value & CLOCK_OFF:
             return None
-        if value & OWN == OWN:
-            return "own"
+        if value & UTMI == UTMI:
+            return "utmi"
         ready = self.pipe and self.runs3 is not False and self.lock is not None and self.time >= self.runs3 + self.lock
-        return "pipe" if ready and not value & OWN else None
+        return "pipe" if ready and not value & UTMI else None
 
     def read_core(self, offset):
         if offset == IDENTITY:
             return self.core[1] if self.core[0] == USB30 else self.core[0] << 16 | 0x1234
         if offset == RELEASE and self.core[0] != USB30:
             return self.core[1]
+        if offset == STATUS:
+            return 0x00120004 | self.halted << 22
         if offset not in CONTROLLER:
             raise Violation(f"read of register {offset:#x} of the controller")
         if offset == DEVICE and self.resetting is not None and self.time >= self.resetting:
@@ -307,11 +310,11 @@ class Hardware:
         if offset in (VBUS2, VBUS3) and value & ~old and not self.halted:
             raise Violation("VBUS before the reset")
         self.change(CORE + offset, value, CONTROLLER[offset][1])
-        if offset == DEVICE:
+        if offset == DEVICE and self.r[CORE + DEVICE] & SOFT_RESET:
             self.start_reset()
 
     def write_clock(self, old, value):
-        if (old ^ value) & OWN and not (old & value & CLOCK_OFF and self.time >= self.since + 5):
+        if (old ^ value) & UTMI and not (old & value & CLOCK_OFF and self.time >= self.since + 5):
             raise Violation("the mux changes while its output runs")
         if old & ~value & CLOCK_OFF and self.time < self.since + 5:
             raise Violation("the output starts before the mux has settled")
@@ -344,7 +347,11 @@ class UsbTest(Bridge):
         return device
 
     def ask(self, op, *values):
-        return self.call(op, *values)[0]
+        accesses = self.device.accesses
+        ok = self.call(op, *values)[0]
+        if ok and self.device.accesses > accesses:
+            self.assertFalse(self.device.dead)
+        return ok
 
     def allowed(self, op, *values):
         """A call that the kit has just announced as possible. It fails only if the hardware does."""
@@ -405,7 +412,7 @@ class UsbTest(Bridge):
         self.assertEqual((r[DEVICE] & (RUN | SOFT_RESET), r[MASKS] & WAKE, r[EVENTS]), (0, 0, 0))
         self.assertEqual(r[TIMER], 0x12065605 if device.core == (USB31, V170) else 0x12345678)
         self.assertEqual((bool(r[VBUS2] & 1 << 20), bool(r[VBUS3] & 1 << 24)), (bool(vbus), bool(vbus and fast)))
-        self.assertEqual(device.link_clock(), "pipe" if fast else "own")
+        self.assertEqual(device.link_clock(), "pipe" if fast else "utmi")
         self.assertTrue(device.runs2 and device.halted and device.resetting is None)
 
     def halted(self):
@@ -423,7 +430,7 @@ class UsbTest(Bridge):
 
     def test_start_and_stop(self):
         for fast in (0, 1):
-            for clock in (0, OWN, 1, 8):
+            for clock in (0, UTMI, 1, 8):
                 device = self.attach(Hardware(clock=clock))
                 for plug in (0, 1, 1):
                     device.plug, device.eye = plug, (0x1f, 0x16 + plug)
@@ -455,9 +462,9 @@ class UsbTest(Bridge):
 
     def test_clock_is_left_alone(self):
         """The mux does not change if the right clock already runs."""
-        for fast, clock in ((0, OWN), (1, 0)):
+        for fast, clock in ((0, UTMI), (1, 0)):
             device = self.attach(Hardware(clock=clock))
-            device.since = float("inf")
+            device.write_clock = lambda *_: self.fail("the mux was touched")
             self.assertTrue(self.up(fast))
             self.ready(fast)
 
@@ -610,15 +617,34 @@ class UsbTest(Bridge):
         self.assertGreater(len(found), 50)
 
     def test_controller_that_keeps_running(self):
-        """It may still use memory."""
+        """It may still use memory, also if it was told to stop and the reset has no effect."""
+        for running, stuck in ((1, RUN), (1, RUN | SOFT_RESET), (0, SOFT_RESET)):
+            device = self.attach()
+            self.assertTrue(self.up(0))
+            device.drive(running)
+            device.stuck = CORE + DEVICE, stuck
+            self.assertEqual((self.ask("C"), self.ask("C"), self.ask("c", 0), self.ask("r", 0)), (0, 0, 0, 0))
+            device.stuck = None
+            self.assertEqual(self.ask("C"), 1)
+            self.halted()
+
+    def test_earlier_success_does_not_count(self):
+        """A PHY whose second start or whose stop fails is not ready any more."""
         device = self.attach()
-        self.assertTrue(self.up(0))
-        device.drive()
-        device.stuck = CORE + DEVICE, RUN
-        self.assertEqual(self.ask("C"), 0)
-        device.stuck = None
-        self.assertEqual(self.ask("C"), 1)
-        self.halted()
+        self.assertTrue(self.phy2())
+        device.reset2()
+        device.fault = device.accesses + 11    # the first read of the fourth setting
+        self.assertEqual(self.ask("u"), 0)
+        device.fault, accesses = None, device.accesses
+        self.assertEqual((self.ask("c", 0), device.accesses), (0, accesses))
+        self.assertTrue(self.phy2() and self.phy3())
+        device.pipe, device.fault = False, device.accesses + 4    # after the reset of the link
+        self.assertEqual(self.ask("S"), 0)
+        device.fault, accesses = None, device.accesses
+        self.assertEqual((self.ask("c", 1), device.accesses), (0, accesses))
+        self.assertEqual(self.ask("S"), 1)
+        self.assertTrue(self.phy3() and self.controller(1))
+        self.ready(1, 0)
 
     def recover(self, fast):
         """Everything works again. Stop what the kit knows about and start over."""
@@ -658,7 +684,7 @@ class UsbTest(Bridge):
                         self.assertFalse(device.dead)
                         if not device.lost:
                             self.ready(fast)
-                        device.drive()
+                        device.drive(number & 1)
                         if self.down(fast):
                             self.assertFalse(stays)
                             self.halted()

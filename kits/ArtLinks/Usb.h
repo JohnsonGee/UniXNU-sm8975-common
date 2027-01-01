@@ -11,7 +11,7 @@ enum ArtUsbWindow {
     ART_USB_CORE,      // 0xa600000, the controller and its glue up to 0xf8860
     ART_USB_PHY2,      // 0xfe3000, eUSB2
     ART_USB_DEBUGGER,  // 0xfe2000, one register that tells whether the embedded debugger owns that PHY
-    ART_USB_NOTICE,    // 0xc278000, one register that tells the debugger whether that PHY has power
+    ART_USB_NOTICE,    // 0xc278000, one register that holds the debugger in reset while that PHY has no power
     ART_USB_PHY3,      // 0xfe8000, USB 3 and DisplayPort. Without callbacks on a board with high speed only.
     ART_USB_WINDOWS
 };
@@ -32,15 +32,18 @@ struct ArtUsb {
 // Take the register access of every window. No register is read or written. The
 // controller and both PHYs must be off or in the state after their resets. That
 // is also how to start over when stopping fails. sleep_us gets the context of
-// the controller and returns after at least the given time. The poll limits must
-// allow one millisecond for the controller and ten for the USB 3 PHY.
+// the controller and returns after at least the given time. Starting the
+// controller can take a little more than 200 ms and stopping it twice as long.
+// The poll limits must allow one millisecond for the controller and ten for the
+// USB 3 PHY.
 bool art_usb_open(struct ArtUsb *usb, const struct ArtIo io[ART_USB_WINDOWS],
                      void (*sleep_us)(void *context, uint32_t us));
 
-// Tell the debugger about the rails of the eUSB2 PHY: on after they rise and
+// Let the debugger run while the eUSB2 PHY has its rails: on after they rise and
 // before the repeater starts, off before they fall and while the reference clock
-// still runs. Off needs a stopped controller. If it returns false the debugger
-// may use the PHY, which then has to keep its clock and rails.
+// still runs. Off needs a stopped controller. If that returns false the debugger
+// may use the PHY, which then has to keep its clock and rails. Turning it on can
+// be repeated after a failure.
 bool art_usb2_phy_rails(struct ArtUsb *usb, bool on);
 
 // Ask 1500 us after the reference clock has started and before the PHY is reset.
@@ -66,8 +69,8 @@ bool art_usb3_phy_start(struct ArtUsb *usb, const uint8_t eye[ART_USB3_EYES]);
 bool art_usb3_phy_stop(struct ArtUsb *usb);
 
 // Prepare the controller for its driver after its reset and with its clocks on.
-// SuperSpeed needs the started USB 3 PHY. Without it the controller runs from
-// its own clock. True means that it finished a soft reset as a device that is
+// SuperSpeed needs the started USB 3 PHY. Without it the link runs from the UTMI
+// clock. True means that the controller finished a soft reset as a device that is
 // not running, with its PHYs kept awake and its power events masked. The driver
 // then sets up the speed, the event buffer and the endpoints and starts the bus.
 // An unknown controller is refused before the first write. After any other
@@ -78,9 +81,10 @@ bool art_usb_start(struct ArtUsb *usb, bool super_speed);
 bool art_usb_vbus(struct ArtUsb *usb, bool present);
 
 // Halt and reset the controller after its driver has stopped. Its clocks and PHYs
-// must still run. True means that it no longer uses memory or was never started.
-// Until then keep its buffers and their mapping. If stopping again does not help,
-// reset the controller and both PHYs through the clock controller and open again.
+// must still run. True means that it has halted and no longer uses memory or that
+// it was never started. Until then keep its buffers and their mapping. If stopping
+// again does not help, reset the controller and both PHYs through the clock
+// controller and open again.
 bool art_usb_stop(struct ArtUsb *usb);
 
 #ifdef __cplusplus

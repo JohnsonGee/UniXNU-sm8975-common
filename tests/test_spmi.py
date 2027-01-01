@@ -481,6 +481,17 @@ class RepeaterTest(Bridge):
         self.assertEqual(self.on(), 1)
         self.settled(device)
 
+    def test_bad_read_is_not_ready(self):
+        """All ones have the bit of a running repeater."""
+        device = self.attach()
+        device.repeater.warm = None
+        first = device.accesses
+        self.assertEqual(self.on(), 0)
+        for number in range(first + 1, device.accesses + 1):
+            device = self.attach(fault=number)
+            device.repeater.warm = None
+            self.assertEqual(self.on(), 0)
+
     def test_refused_settings(self):
         for register in Repeater.settings:
             device = self.attach(stuck=register)

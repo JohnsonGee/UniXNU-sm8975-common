@@ -1,7 +1,7 @@
 #include "ArtLinks/Usb.h"
 
 // Both single registers of the embedded debugger use bit 0.
-enum { TAKEN = 1 << 0, POWERED = 1 << 0 };
+enum { TAKEN = 1 << 0, RELEASED = 1 << 0 };
 
 // QMP PHY for USB 3 and DisplayPort. The registers of the USB link start at LINK.
 enum {
@@ -16,12 +16,12 @@ enum {
 // The controller, then its glue
 enum {
     GLOBAL_CONTROL = 0xc110, USER_CONTROL = 0xc11c, IDENTITY = 0xc120, RELEASE = 0xc1a0, USB2_CONFIG = 0xc200,
-    USB3_CONFIG = 0xc2c0, DEVICE_CONTROL = 0xc704, LINK_TIMER = 0xd010,
+    USB3_CONFIG = 0xc2c0, DEVICE_CONTROL = 0xc704, DEVICE_STATUS = 0xc70c, LINK_TIMER = 0xd010,
     GLUE_CONFIG = 0xf8808, USB2_CONTROL = 0xf8810, USB3_CONTROL = 0xf8830, EVENTS = 0xf8858, EVENT_MASK = 0xf885c,
     ROLE = 3 << 12, DEVICE = 2 << 12, L1_THRESHOLD = 1 << 8,
     USB2_SUSPEND = 1 << 6, USB2_SLEEP = 1 << 8, USB3_SUSPEND = 1 << 17, USB3_LEAVE_PX = 1 << 27,
-    SOFT_RESET = 1 << 30, LINK_REQUEST = 0xf << 5,
-    OWN_CLOCK = 1 << 0, OWN_STATUS = 1 << 3, CLOCK_OFF = 1 << 8,
+    SOFT_RESET = 1 << 30, LINK_REQUEST = 0xf << 5, HALTED = 1 << 22,
+    UTMI_CLOCK = 1 << 0, NO_PIPE_STATUS = 1 << 3, CLOCK_OFF = 1 << 8,
     USB2_VBUS = 1 << 20, USB3_VBUS = 1 << 24,
     // Entering and leaving P3, activity on the SuperSpeed lanes and leaving L1
     POWER_EVENTS = 1 << 2 | 1 << 3 | 1 << 12 | 1 << 13,
@@ -115,7 +115,7 @@ bool art_usb2_phy_rails(struct ArtUsb *u, bool on)
     if (!opened(u) || u->controller != OFF || (!on && !art_usb2_phy_free(u))) return false;
     const struct ArtIo *io = &u->io[ART_USB_NOTICE];
     u->usb2 = OFF;
-    if (!(on ? replace(io, 0, POWERED, POWERED) : art_change(io, 0, POWERED, 0))) return false;
+    if (!(on ? replace(io, 0, RELEASED, RELEASED) : art_change(io, 0, RELEASED, 0))) return false;
     if (on) u->usb2 = BEGUN;
     return true;
 }
@@ -209,12 +209,12 @@ static bool identify(struct ArtUsb *u)
     return u->version && u->version != UINT32_MAX;
 }
 
-// The link runs from the pipe clock of the USB 3 PHY or from the clock of the
-// controller. The mux changes only while its output is off.
+// The link runs from the pipe clock of the USB 3 PHY or without that PHY from the
+// UTMI clock. The mux changes only while its output is off.
 static bool select_clock(const struct ArtUsb *u)
 {
     const struct ArtIo *io = &u->io[ART_USB_CORE];
-    const uint32_t choice = OWN_CLOCK | OWN_STATUS, wanted = u->super_speed ? 0 : choice;
+    const uint32_t choice = UTMI_CLOCK | NO_PIPE_STATUS, wanted = u->super_speed ? 0 : choice;
     if (holds(io, GLUE_CONFIG, choice | CLOCK_OFF, wanted)) return true;
     if (!art_change(io, GLUE_CONFIG, CLOCK_OFF, CLOCK_OFF)) return false;
     sleep_us(u, 5);
@@ -271,11 +271,11 @@ static bool tune(const struct ArtUsb *u)
            art_change(&u->io[ART_USB_CORE], LINK_TIMER, 0xff00ff, 6 << 16 | 5);
 }
 
-static bool report_vbus(const struct ArtUsb *u, bool usb2_present, bool usb3_present)
+static bool report_vbus(const struct ArtUsb *u, bool present)
 {
     const struct ArtIo *io = &u->io[ART_USB_CORE];
-    return art_change(io, USB2_CONTROL, USB2_VBUS, usb2_present ? USB2_VBUS : 0) &&
-           art_change(io, USB3_CONTROL, USB3_VBUS, usb3_present ? USB3_VBUS : 0);
+    return art_change(io, USB2_CONTROL, USB2_VBUS, present ? USB2_VBUS : 0) &&
+           art_change(io, USB3_CONTROL, USB3_VBUS, present && u->super_speed ? USB3_VBUS : 0);
 }
 
 bool art_usb_start(struct ArtUsb *u, bool super_speed)
@@ -293,7 +293,7 @@ bool art_usb_start(struct ArtUsb *u, bool super_speed)
 
 bool art_usb_vbus(struct ArtUsb *u, bool present)
 {
-    return opened(u) && u->controller == RUNNING && report_vbus(u, present, present && u->super_speed);
+    return opened(u) && u->controller == RUNNING && report_vbus(u, present);
 }
 
 bool art_usb_stop(struct ArtUsb *u)
@@ -301,8 +301,10 @@ bool art_usb_stop(struct ArtUsb *u)
     if (!opened(u)) return false;
     if (u->controller == OFF) return true;
     u->controller = BEGUN;
-    // A start may have failed within its reset.
-    if (!settled(u) || !report_vbus(u, false, false) || !reset(u)) return false;
+    // A start may have failed within its reset. A reset that got lost looks like
+    // one that is done, but only a halted controller leaves the memory alone.
+    if (!settled(u) || !report_vbus(u, false) || !reset(u) ||
+        !art_reaches(&u->io[ART_USB_CORE], DEVICE_STATUS, HALTED, HALTED)) return false;
     u->controller = OFF;
     return true;
 }
