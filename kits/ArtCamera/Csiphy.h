@@ -18,7 +18,8 @@ enum {
 // relative to the PHY, 0x9523000 + 0x2000 * source, and reach 0x1188. The
 // receiver starts before and the sensor after the PHY. kbps is the rate of one
 // trio of C-PHY, which selects its timing. D-PHY has one timing for all rates
-// and ignores it. settle is the settle count, which the module file of the
+// and ignores it. A D-PHY link without lane 0 is refused, because its clock would
+// arrive on lane 3. settle is the settle count, which the module file of the
 // sensor names for each mode. D-PHY takes at most 255. Zero takes the count of
 // the timing table, which the vendor driver always replaces. sleep_us gets the
 // context of io and waits at least the given time. The limit of io must allow

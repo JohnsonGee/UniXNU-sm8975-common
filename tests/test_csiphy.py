@@ -15,18 +15,18 @@ SWITCHES = TOP + 0x1e0, TOP + 0x1e4
 # Highest symbol rate of each C-PHY timing in millions, at 2.28 bits each.
 SYMBOLS = [80, 100, 200, 300, 350, 400, 500, 600, 700, 800, 900, 1000, 1200, 1500, 1700, 2000, 2100, 2350, 2500, 2600,
            2800, 3000, 3300, 3500, 4000, 4500, 5000, 5500, 6000]
-# SHA-256 of all writes of a start with the rests after them, sorted. They were
-# calculated from the tables of the camera.ko module in Madrid
-# OS4.0.37.0.XEOCNXM: four lanes of D-PHY, and three trios of C-PHY at all 29
-# rates for both revisions.
-DPHY = "9c64f3940460e3c6730ca4e52e28b0965d2358d3fca7e51966890a3c2bf26737"
+# SHA-256 of all writes of a start with the rests after them, sorted by register
+# and for each register in the order of the writes. They were calculated from the
+# tables of the camera.ko module in Madrid OS4.0.37.0.XEOCNXM: four lanes of
+# D-PHY, and three trios of C-PHY at all 29 rates for both revisions.
+DPHY = "e03f42d77537535971335b70a2dfc2ac6a9371cb443be0b87b10e9261da87a69"
 CPHY = {False: "52c81fd7ffdd91b1fbdfa9bae2490230b1e00d38f40c88b8e0e0553bf816ef31",
         True: "1374f16b913c3c421417d2c3767046234daf134675bd5ae318e879f98667f9a3"}
 TRIOS = 1, 3, 0x210
 
 
 def digest(starts):
-    return hashlib.sha256(json.dumps([sorted(writes) for writes in starts]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([sorted(writes, key=lambda w: w[0]) for writes in starts]).encode()).hexdigest()
 
 
 class Phy:
@@ -183,7 +183,12 @@ class CsiphyTest(Bridge):
         for lanes in range(1, 5):
             for order in itertools.permutations(range(4), lanes):
                 device = self.attach()
-                self.assertEqual(self.run_phy(lanes=lanes, order=sum(l << 4*i for i, l in enumerate(order))), 1)
+                # Without lane 0 the vendor driver takes lane 3 as the clock.
+                self.assertEqual(self.run_phy(lanes=lanes, order=sum(l << 4*i for i, l in enumerate(order))),
+                                 0 in order)
+                if 0 not in order:
+                    self.assertEqual(device.accesses, 0)
+                    continue
                 used = {0xe00, *(0x400*l for l in order)}
                 self.assertEqual(device.registers[LANES], 1 << 7 | sum(1 << 2*l for l in order))
                 self.assertEqual(device.registers, {LANES: device.registers[LANES], **{

@@ -91,7 +91,8 @@ bool art_csiphy_start(const struct ArtIo *io, const struct ArtCsiLink *link, uin
     const uint32_t lanes = art_csi_lanes(link);
     unsigned rate = 0;
     if (link->cphy) while (rate < RATES && kbps > rates[rate].msps*2280u) ++rate;
-    if (!lanes || (link->cphy ? !kbps || rate == RATES : settle > UINT8_MAX)) return false;
+    // Without lane 0 the clock of D-PHY arrives on lane 3, which is not covered.
+    if (!lanes || (link->cphy ? !kbps || rate == RATES : settle > UINT8_MAX || !(lanes & 1))) return false;
     if (!settle) settle = link->cphy ? rates[rate].settle : ART_CSIPHY_SETTLE;
 
     hold(io, sleep_us);
