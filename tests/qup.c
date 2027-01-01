@@ -32,6 +32,8 @@ int main(void)
             printf("= %x\n", art_qup_on(&qup, first));
         } else if (op == '-') {
             printf("= %x\n", art_qup_off(&qup, first));
+        } else if (op == 'c') {
+            printf("= %x\n", art_qup_ceiling(first, number()));
         } else if (op == 'f') {
             const uint32_t serial = number(), ceiling = number(), oversampling = number();
             struct ArtQupRate rate = {0xa5, 0xa5, 0xa5};

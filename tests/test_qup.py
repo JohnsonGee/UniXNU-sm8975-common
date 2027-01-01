@@ -1,6 +1,5 @@
 """Run the QUP clock kit against a simulated clock controller."""
 from fractions import Fraction
-from itertools import permutations
 import random
 import unittest
 
@@ -8,19 +7,27 @@ from bridge import ONES, Bridge, Violation
 
 POLLS = 5
 OFF, GATED = 1 << 31, 1 << 1
-# Bits of the vote register of wrapper 4, those of wrapper 1 from 32 on and those
-# of wrapper 2 from 64 on
 VOTES = (0x52018, 0x52008, 0x52010)
-BRANCHES = {22: 0x23548, 23: 0x2354c, 24: 0x23550, 25: 0x23564, 26: 0xa9004, 27: 0xa9140,
-            50: 0x2315c, 51: 0x23148, 52: 0x23140, 53: 0x23144, 57: 0x18290,
-            64: 0x232a0, 65: 0x2329c, 66: 0x23298, 67: 0x232b4, 72: 0x1e504}
-BUS = {22, 23, 52, 53, 65, 66}
-WRAPPER, WRAPPER1, WRAPPER2 = 0xf << 22, 0xf << 50, 0xf << 64
+# One number holds all votes. Each register adds 32 to the position of its bits.
+WRAPPER1, WRAPPER2, WRAPPER3, WRAPPER = 0xf << 50, 0xf << 64, 0xf << 8, 0xf << 22
+BUS = {22: 0x23548, 23: 0x2354c, 52: 0x23140, 53: 0x23144, 65: 0x2329c, 66: 0x23298, 8: 0x233f0, 9: 0x233f4}
+CORE = {24: 0x23550, 25: 0x23564, 50: 0x2315c, 51: 0x23148, 64: 0x232a0, 67: 0x232b4, 10: 0x233f8, 11: 0x2340c}
+# Wrapper votes, own vote, branch, root clock and ceilings of each engine
+WIRING = [(WRAPPER, 26, 0xa9004, 0xa9014, 120), (WRAPPER, 27, 0xa9140, 0xa9150, 120),
+          (WRAPPER1, 57, 0x18290, 0x182a0, 100), (WRAPPER2, 72, 0x1e504, 0x1e514, 100),
+          (WRAPPER1, 54, 0x18004, 0x18014, 100), (WRAPPER1, 59, 0x18508, 0x18518, 100),
+          (WRAPPER1, 60, 0x18644, 0x18654, 100), (WRAPPER1, 80, 0x18780, 0x18790, 120),
+          (WRAPPER2, 68, 0x1e004, 0x1e01c, 120), (WRAPPER2, 69, 0x1e148, 0x1e160, 120),
+          (WRAPPER3, 12, 0xa8004, 0xa8014, 100), (WRAPPER3, 13, 0xa8140, 0xa8650, 240),
+          (WRAPPER3, 14, 0xa8158, 0xa8168, 120), (WRAPPER3, 16, 0xa83d0, 0xa83e0, 100),
+          (WRAPPER3, 17, 0xa850c, 0xa851c, 120), (WRAPPER, 28, 0xa927c, 0xa928c, 120),
+          (WRAPPER, 30, 0xa94f4, 0xa9504, 100)]
+SHARED, OWN, OWN_BRANCH, ROOTS, CEILING = zip(*WIRING)
+ENGINES = range(len(WIRING))
+SPLIT = 7                    # the engine whose vote is not beside those of its wrapper
+QSPI, DIVIDER = 11, 0xa8154  # the engine with a divider behind its root clock
+BRANCHES = BUS | CORE | dict(zip(OWN, OWN_BRANCH))
 KNOWN = sum(1 << bit for bit in BRANCHES)
-# Each engine with the wrapper votes and its own vote
-SHARED, OWN = (WRAPPER, WRAPPER, WRAPPER1, WRAPPER2), (26, 27, 57, 72)
-ENGINES = range(4)
-ROOTS = (0xa9014, 0xa9150, 0x182a0, 0x1e514)
 SOURCES = {0: 19200000, 1: 600000000, 6: 300000000}
 TARGET = 15000000  # limit of both touch controllers
 
@@ -57,11 +64,14 @@ def rate(config, m, n):
     return hz
 
 
-def choose(levels, target, ceiling, oversampling):
+def choose(levels, target, ceiling, oversampling, behind=1):
     best = None
     for index, words in enumerate(levels):
         hz = rate(*words)
-        if not hz or hz > ceiling:
+        if hz > ceiling:
+            continue
+        hz //= behind
+        if not hz:
             continue
         # The serial engine only divides by whole numbers.
         divider = max(1, -(-hz // (oversampling*target)))
@@ -80,6 +90,7 @@ class Gcc:
         self.on = {bit: self.latency if votes >> bit & 1 else 0 for bit in BRANCHES}
         self.levels = [list(TABLE) for _ in ENGINES]
         self.control = [1]*len(ENGINES)
+        self.behind = 0        # divider register of the QSPI engine
         self.writes = []
         self.stuck = self.dead = False
 
@@ -100,6 +111,8 @@ class Gcc:
             if offset == branch:
                 gated = GATED if self.gated and bit in BUS else 0
                 return gated | (0 if self.running(bit) and not gated else OFF)
+        if offset == DIVIDER:
+            return self.behind
         for engine, root in enumerate(ROOTS):
             if offset == root + 0x14:
                 return self.control[engine]
@@ -146,7 +159,7 @@ class Qup(Bridge):
         return self.call("-", engine)[0]
 
     def test_engines_share_the_wrapper(self):
-        others = 0xffff_fef0_f3c3_ffff_f3c3_ffff & ~KNOWN
+        others = (1 << 96) - 1 & ~(1 << 31 | 1 << 63 | 1 << 95) & ~KNOWN
         for first, second in ((0, 1), (1, 0)):
             device = self.attach(others)
             self.assertEqual(self.on(first), 1)
@@ -156,20 +169,21 @@ class Qup(Bridge):
             self.assertEqual(device.votes, others | WRAPPER | 1 << 26 + second)
             self.assertEqual(self.off(second), 1)
             self.assertEqual(device.votes, others)
-        self.assertEqual((self.on(4), self.off(4), self.on(ONES)), (0, 0, 0))
+        self.assertEqual((self.on(17), self.off(17), self.on(ONES)), (0, 0, 0))
 
     def test_wrappers_are_separate(self):
         votes = lambda *engines: sum({SHARED[e] for e in engines}) | sum(1 << OWN[e] for e in engines)
-        other = 1 << 3 | 1 << 40 | 1 << 68
+        other = 1 << 3 | 1 << 33 | 1 << 90
+        rng = random.Random(4)
         device = self.attach(other)
-        for order in permutations(ENGINES):
-            for leaving in permutations(ENGINES):
-                for i in ENGINES:
-                    self.assertEqual(self.on(order[i]), 1)
-                    self.assertEqual(device.votes, other | votes(*order[:i+1]))
-                for i in ENGINES:
-                    self.assertEqual(self.off(leaving[i]), 1)
-                    self.assertEqual(device.votes, other | votes(*leaving[i+1:]))
+        for _ in range(40):
+            order, leaving = (rng.sample(ENGINES, len(ENGINES)) for _ in range(2))
+            for i in ENGINES:
+                self.assertEqual(self.on(order[i]), 1)
+                self.assertEqual(device.votes, other | votes(*order[:i+1]))
+            for i in ENGINES:
+                self.assertEqual(self.off(leaving[i]), 1)
+                self.assertEqual(device.votes, other | votes(*leaving[i+1:]))
         # A dead or refused register of one wrapper does not disturb the other.
         self.assertEqual((self.on(2), device.votes), (1, other | votes(2)))
         device.broken = {24}
@@ -177,9 +191,9 @@ class Qup(Bridge):
 
     def test_firmware_votes_survive(self):
         for inherited in (WRAPPER, WRAPPER | 1 << 26, 1 << 22, 1 << 27, WRAPPER1, 1 << 52, 1 << 57,
-                          WRAPPER2, 1 << 66, 1 << 72):
+                          WRAPPER2, 1 << 66, 1 << 72, WRAPPER3, 1 << 80, WRAPPER1 | 1 << 80):
             device = self.attach(inherited)
-            for engine in (0, 1, 2, 3, 0, 2, 3):
+            for engine in (*ENGINES, 0, 2, 3, 7):
                 self.assertEqual(self.on(engine), 1)
                 self.assertEqual(self.off(engine), 1)
                 self.assertEqual(device.votes, inherited)
@@ -227,7 +241,7 @@ class Qup(Bridge):
     def test_gating_only_excuses_the_bus_clocks(self):
         device = self.attach()
         original = device.read
-        for bit in (24, 25, 26, 50, 51, 57, 64, 67, 72):
+        for bit in BRANCHES.keys() - BUS.keys():
             device.read = lambda at, b=bit: OFF | GATED if at == BRANCHES[b] else original(at)
             self.assertEqual(self.on(user(bit)), 0, bit)
 
@@ -268,19 +282,42 @@ class Qup(Bridge):
             self.assertEqual(device.votes, 0)
 
     def test_failure_that_cannot_be_undone(self):
-        for engine in ENGINES:
+        for engine, count in [(engine, 1) for engine in ENGINES] + [(SPLIT, 2)]:
             device = self.attach(1 << 3)
             original = device.read
-            # The bus dies once the votes have reached the register.
+            # The bus dies once the votes have reached the registers.
             def dying(at):
-                device.dead = device.dead or bool(device.writes)
+                device.dead = device.dead or len(device.writes) >= count
                 return ONES if device.dead else original(at)
             device.read = dying
             self.assertEqual((self.on(engine), self.off(engine)), (0, 0))
-            self.assertEqual(device.votes, 1 << 3 | SHARED[engine] | 1 << OWN[engine])
+            own = 0 if (engine, count) == (SPLIT, 1) else 1 << OWN[engine]
+            self.assertEqual(device.votes, 1 << 3 | SHARED[engine] | own)
             device.read, device.dead = original, False
             self.assertEqual(self.off(engine), 1)
             self.assertEqual(device.votes, 1 << 3)
+
+    def test_votes_in_two_registers(self):
+        device = self.attach()
+        original = device.write
+        refused = None
+        device.write = lambda at, value: None if at == refused else original(at, value)
+        for refused in VOTES[1:]:
+            self.assertEqual((self.on(SPLIT), device.votes), (0, 0))
+        refused = None
+        self.assertEqual(self.on(SPLIT), 1)
+        for refused, left in ((VOTES[2], 1 << OWN[SPLIT]), (VOTES[1], WRAPPER1)):
+            # The register that still works gives up its votes at once.
+            self.assertEqual((self.off(SPLIT), device.votes), (0, left))
+            # The engine counts as active, so others do not stop its wrapper.
+            self.assertEqual((self.on(2), self.off(2)), (int(refused != VOTES[1]), 1))
+            refused = None
+            self.assertEqual((self.on(SPLIT), device.votes), (1, WRAPPER1 | 1 << OWN[SPLIT]))
+        self.assertEqual((self.off(SPLIT), device.votes), (1, 0))
+        # A dead register is never written.
+        device.read = lambda at, read=device.read: ONES if at == VOTES[2] else read(at)
+        before = len(device.writes)
+        self.assertEqual((self.on(SPLIT), len(device.writes)), (0, before))
 
     def test_votes_that_do_not_stick(self):
         device = self.attach()
@@ -311,6 +348,7 @@ class Qup(Bridge):
         device = self.attach()
         for ceiling, expected in ((75000000, [1, 6, 75000000, 15000000]), (60000000, [1, 1, 14745600, 14745600]),
                                   (120000000, [1, 6, 75000000, 15000000]), (7000000, [0])):
+            # The ceiling applies before the divider of the QSPI engine.
             for engine in ENGINES:
                 self.assertEqual(self.call("f", engine, TARGET, ceiling, 1), expected)
         # The I2C engines run from the 19.2 MHz source, which must match exactly.
@@ -318,13 +356,36 @@ class Qup(Bridge):
             self.assertEqual(self.call("f", engine, 19200000, 19200000, 1), [1, 2, 19200000, 19200000])
         self.assertEqual(self.call("f", 0, TARGET, 60000000, 2), [1, 3, 29491200, 14745600])
         self.assertEqual(self.call("f", 0, 4000000, 75000000, 1), [1, 4, 32000000, 4000000])
-        for bad in ((4, TARGET, 75000000, 1), (0, 0, 75000000, 1), (0, TARGET, 0, 1), (0, TARGET, 75000000, 0),
+        for bad in ((17, TARGET, 75000000, 1), (0, 0, 75000000, 1), (0, TARGET, 0, 1), (0, TARGET, 75000000, 0),
                     (0, TARGET, 75000000, 33), (0, 1, 75000000, 1)):
             self.assertEqual(self.call("f", *bad), [0])
+        # The divider of the serial engine has twelve bits.
+        device.levels[0] = [TABLE[2]]*8
+        self.assertEqual(self.call("f", 0, 4689, 75000000, 1), [1, 0, 19200000, 4688])
+        self.assertEqual(self.call("f", 0, 4688, 75000000, 1), [0])
         for off in ENGINES:
             device.control = [int(engine != off) for engine in ENGINES]
             self.assertEqual([self.call("f", engine, TARGET, 75000000, 1)[0] for engine in ENGINES], device.control)
         self.assertEqual(device.writes, [])
+
+    def test_ceilings(self):
+        self.attach()
+        for engine, top in enumerate(CEILING):
+            twice = 1 + (engine == QSPI)
+            for level, mhz in ((0, 0), (55, 0), (56, 60*twice), (63, 60*twice), (64, 75*twice), (127, 75*twice),
+                               (128, top), (416, top)):
+                self.assertEqual(self.call("c", engine, level), [mhz * 1000000])
+        self.assertEqual(self.call("c", 17, 128), [0])
+
+    def test_divider_behind_the_root(self):
+        device = self.attach()
+        device.behind = 0xfffffff3
+        self.assertEqual(self.call("f", QSPI, 400000, 120000000, 1), [1, 2, 4800000, 400000])
+        self.assertEqual(self.call("f", QSPI, 19200000, 75000000, 1), [1, 6, 18750000, 18750000])
+        self.assertEqual(self.call("f", 0, 19200000, 75000000, 1), [1, 2, 19200000, 19200000])
+        device.behind = ONES
+        self.assertEqual(self.call("f", QSPI, 400000, 120000000, 1), [0])
+        self.assertEqual(self.call("f", 0, 19200000, 75000000, 1), [1, 2, 19200000, 19200000])
 
     def test_random_rates(self):
         rng = random.Random(1201)
@@ -338,7 +399,9 @@ class Qup(Bridge):
                 for _ in range(8)]
             request = (rng.choice((TARGET, 400000, 100000, 1, rng.randrange(1, 1 << 32))),
                        rng.choice((60000000, 75000000, 120000000, ONES)), rng.choice((1, 2, 32)))
-            expected = choose(device.levels[engine], *request)
+            device.behind = rng.randrange(1 << 20)
+            behind = 1 + (device.behind & 15) if engine == QSPI else 1
+            expected = choose(device.levels[engine], *request, behind)
             found += expected[0]
             self.assertEqual(self.call("f", engine, *request), expected, (device.levels[engine], request))
         self.assertGreater(found, 500)
