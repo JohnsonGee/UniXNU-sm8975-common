@@ -30,7 +30,7 @@ struct ArtUfs {
     struct ArtIo phy, host;
     void (*sleep_us)(void *context, uint32_t us);
     void *context;
-    uint32_t startup;  // register that a reset of the host loses
+    uint32_t startup;  // register that a reset or a loss of power changes
     bool saved;
     uint8_t slots, state;
 };
@@ -49,7 +49,7 @@ struct ArtUfs {
 
 // PHY at 0x1d80000 and host at 0x1d84000. sleep_us lasts at least us
 // microseconds. Nothing is accessed. Open it once per boot because the value that
-// save keeps cannot be read again.
+// save and stop keep cannot be read again.
 bool art_ufs_open(struct ArtUfs *ufs, const struct ArtIo *phy, const struct ArtIo *host,
                      void (*sleep_us)(void *context, uint32_t us), void *context);
 
@@ -70,11 +70,11 @@ bool art_ufs_adopt(struct ArtUfs *ufs, uint64_t requests, struct ArtUfsLink *lin
 // 5. the board selects the PHY as source of the symbol clocks and turns them on
 // 6. link
 // 7. the board initializes the storage device with requests, then chooses a gear
-// After a failure start again at the first step. Later calls of save succeed
-// without an access.
+// After a failure start again at the first step. Once save or stop has returned
+// true, later calls of save succeed without an access.
 bool art_ufs_save(struct ArtUfs *ufs);
 
-// True means that the PHY reports ready. A host that was not reset is refused.
+// True means that the PHY reports ready. A host that is still on is refused.
 bool art_ufs_phy_start(struct ArtUfs *ufs);
 
 // Enable the host, start the link and install the list. Up to three attempts are
@@ -85,7 +85,8 @@ bool art_ufs_link(struct ArtUfs *ufs, uint64_t requests, struct ArtUfsLink *link
 // Change all connected lanes to a high speed gear at rate B. A gear above the
 // limit of the host or the device is refused and the link stays as it was. Gear 6
 // is not offered. It needs a transmitter equalization that depends on board and
-// device, precoding and corrections for hosts 7.0 and 7.1.
+// device, precoding and corrections for hosts 7.0 and 7.1. Tuning that the vendor
+// reserves for single manufacturers or models is not applied.
 bool art_ufs_gear(struct ArtUfs *ufs, unsigned gear);
 
 // Start the request that the board has written to a slot and wait for its end, at
@@ -98,10 +99,12 @@ bool art_ufs_gear(struct ArtUfs *ufs, unsigned gear);
 // returns true or the board has reset the host.
 enum ArtUfsResult art_ufs_submit(struct ArtUfs *ufs, unsigned slot, uint32_t polls);
 
-// Stop the lists, turn off the host and power down the PHY, in any state after
-// open. True means that no DMA runs and the board may turn off the symbol clocks
-// and then the supplies. After false call it again or reset the host. Afterwards
-// only a cold start leads back to a link.
+// Stop the lists, turn off the host, power down the PHY and end the reference
+// clock of the device, in any state after open. True means that no DMA runs and
+// the board may turn off the symbol clocks and then the supplies. The source of
+// the symbol clocks has stopped by then, so their branches may not report off.
+// After false call it again or reset the host. Afterwards only a cold start leads
+// back to a link.
 bool art_ufs_stop(struct ArtUfs *ufs);
 
 #ifdef __cplusplus

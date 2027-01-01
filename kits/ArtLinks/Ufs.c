@@ -8,9 +8,8 @@ enum {
 // Host controller. Attributes of the link are reached through its commands.
 enum {
     SLOTS = 0x0, AUTO_HIBERNATE = 0x18, EVENTS = 0x20, INTERRUPTS = 0x24, STATUS = 0x30, ENABLE = 0x34,
-    AGGREGATION = 0x4c,
-    REQUESTS = 0x50, REQUESTS_HIGH = 0x54, REQUEST_BELL = 0x58, REQUEST_CLEAR = 0x5c, REQUEST_RUN = 0x60,
-    TASK_BELL = 0x78, TASK_CLEAR = 0x7c, TASK_RUN = 0x80,
+    AGGREGATION = 0x4c, REQUESTS = 0x50, REQUESTS_HIGH = 0x54, REQUEST_BELL = 0x58, REQUEST_CLEAR = 0x5c,
+    REQUEST_RUN = 0x60, TASK_BELL = 0x78, TASK_CLEAR = 0x7c, TASK_RUN = 0x80,
     COMMAND = 0x90, ATTRIBUTE = 0x94, RESULT = 0x98, VALUE = 0x9c,
     AXI_CYCLES = 0xc0, LIMITS = 0xd0, OPTIONS = 0xd8, OLD_OPTIONS = 0x21, CONFIG = 0xdc, VERSION = 0xe4,
     QUEUES = 0x300, MULTIPLE = 1 << 0,
@@ -34,7 +33,7 @@ enum {
     UNIPRO_CLOCK = 0xd002, UNIPRO_CYCLES = 0xfff << 16, FORTY_NS = 0x9007, FORTY_NS_CYCLES = 0x3f
 };
 enum { CLOSED, OPEN, SAVED, PHY_RUNS, LINKED, ENDED };  // ended needs stop or save
-enum { ATTEMPTS = 3, LANES = 2, LAST_GEAR = 6, MAJOR = 7, AXI_MHZ = 450, UNIPRO_MHZ = 403 };
+enum { ATTEMPTS = 3, LANES = 2, LAST_GEAR = 6, MAJOR = 7, AXI_MHZ = 450, UNIPRO_MHZ = 403, SLEEP_MS = 100 };
 
 // The vendor sets both lanes through the registers of lane 0. The last entry ends that for two lanes.
 struct Setting { uint16_t offset; uint8_t value; };
@@ -102,6 +101,17 @@ static bool get(const struct ArtIo *host, uint32_t attribute, uint32_t *value)
 {
     *value = 0;
     return command(host, GET, attribute, value);
+}
+
+// The answer of the device can get lost, so the vendor also asks up to three times.
+static bool get_peer(const struct ArtIo *host, uint32_t attribute, uint32_t *value)
+{
+    unsigned tries = 0;
+    do {
+        *value = 0;
+        if (command(host, PEER_GET, attribute, value)) return true;
+    } while (++tries < ATTEMPTS && is(host, STATUS, COMMANDS_READY, COMMANDS_READY));
+    return false;
 }
 
 static bool set(const struct ArtIo *host, uint32_t attribute, uint32_t value)
@@ -218,12 +228,22 @@ static bool host_on(const struct ArtUfs *u)
     u->sleep_us(u->context, 1000);
     if (!art_reaches(host, ENABLE, 1, 1) || !art_set(host, INTERRUPTS, 0)) return false;
     uint32_t state;
-    for (uint32_t i = 0; get(host, TRANSMITTER, &state); ++i) {
+    for (unsigned ms = 0; get(host, TRANSMITTER, &state); ++ms) {
         if (state == SLEEPS) return true;
-        if (i == host->polls) return false;
-        host->pause(host->context);
+        if (ms == SLEEP_MS) return false;
+        u->sleep_us(u->context, 1000);
     }
     return false;
+}
+
+// A link that leaves hibernation needs the reference clock of the device.
+static bool wake(const struct ArtUfs *u)
+{
+    const struct ArtIo *host = &u->host;
+    if (!art_change(host, CONFIG, REFERENCE, REFERENCE)) return false;
+    u->sleep_us(u->context, 50);
+    uint32_t state;
+    return get(host, TRANSMITTER, &state) && (state != SLEEPS || transition(host, HIBERNATE_EXIT, 0, 0, AWAKE));
 }
 
 static bool connect(const struct ArtUfs *u, uint8_t *lanes)
@@ -237,6 +257,14 @@ static bool connect(const struct ArtUfs *u, uint8_t *lanes)
            set(host, LINE_CONTROL, 0) && command(host, LINK_STARTUP, 0, &none) &&
            art_reaches(host, STATUS, CONNECTED, CONNECTED) &&
            symmetric(host, TX_CONNECTED, RX_CONNECTED, LANES, lanes);
+}
+
+// A reset or a loss of power changes the register, so the first value counts.
+static bool keep_startup(struct ArtUfs *u)
+{
+    if (!u->saved) u->startup = art_get(&u->host, STARTUP);
+    u->saved = u->startup != UINT32_MAX;
+    return u->saved;
 }
 
 static bool usable(const struct ArtUfs *u, unsigned state, uint64_t requests, const struct ArtUfsLink *link)
@@ -261,14 +289,13 @@ bool art_ufs_adopt(struct ArtUfs *u, uint64_t requests, struct ArtUfsLink *link)
     const struct ArtIo *host = &u->host;
     if (!is(host, ENABLE, 1, 1) || !is(host, STATUS, CONNECTED, CONNECTED)) return false;
     u->state = ENDED;
-    uint32_t state, rate, mode;
+    uint32_t rate, mode;
     if (!art_set(host, INTERRUPTS, 0) || !drop(host, REQUEST_BELL, REQUEST_CLEAR) ||
-        !drop(host, TASK_BELL, TASK_CLEAR) || !art_set(host, AUTO_HIBERNATE, 0) || !get(host, TRANSMITTER, &state) ||
-        (state == SLEEPS && !transition(host, HIBERNATE_EXIT, 0, 0, AWAKE)) ||
+        !drop(host, TASK_BELL, TASK_CLEAR) || !art_set(host, AUTO_HIBERNATE, 0) || !wake(u) ||
         !symmetric(host, TX_GEAR, RX_GEAR, LAST_GEAR, &link->gear) ||
         !symmetric(host, TX_LANES, RX_LANES, LANES, &link->lanes) ||
         !get(host, RATE, &rate) || !rate || rate > RATE_B || !get(host, MODE, &mode) || mode != FAST ||
-        !lists_off(host) || !install(host, requests)) return false;
+        !art_set(host, AXI_CYCLES, AXI_MHZ) || !lists_off(host) || !install(host, requests)) return false;
     link->rate = (uint8_t)rate;
     u->state = LINKED;
     return true;
@@ -276,10 +303,7 @@ bool art_ufs_adopt(struct ArtUfs *u, uint64_t requests, struct ArtUfsLink *link)
 
 bool art_ufs_save(struct ArtUfs *u)
 {
-    if (!u || u->state == CLOSED) return false;
-    if (!u->saved) u->startup = art_get(&u->host, STARTUP);
-    if (u->startup == UINT32_MAX) return false;
-    u->saved = true;
+    if (!u || u->state == CLOSED || !keep_startup(u)) return false;
     u->state = SAVED;
     return true;
 }
@@ -315,19 +339,17 @@ bool art_ufs_gear(struct ArtUfs *u, unsigned gear)
     const uint32_t limits = art_get(host, LIMITS);
     if (limits == UINT32_MAX || gear > (limits >> 4 & 7)) return false;
     u->state = ENDED;
-    uint32_t receives, peer_receives = 0;
+    uint32_t receives, peer_receives;
     uint8_t lanes;
-    if (!get(host, RX_LIMIT, &receives) || !command(host, PEER_GET, RX_LIMIT, &peer_receives)) return false;
+    if (!get(host, RX_LIMIT, &receives) || !get_peer(host, RX_LIMIT, &peer_receives)) return false;
     if (gear > receives || gear > peer_receives) {
         u->state = LINKED;
         return false;
     }
-    if (!symmetric(host, TX_CONNECTED, RX_CONNECTED, LANES, &lanes) ||
-        !art_change(host, CONFIG, REFERENCE, REFERENCE)) return false;
-    u->sleep_us(u->context, 50);
-    if (!set(host, ADAPT, gear >= 4 ? 1 : 3) || !set(host, RX_GEAR, gear) || !set(host, RX_LANES, lanes) ||
-        !set(host, RX_TERMINATION, 1) || !set(host, TX_GEAR, gear) || !set(host, TX_LANES, lanes) ||
-        !set(host, TX_TERMINATION, 1) || !set(host, RATE, RATE_B)) return false;
+    if (!symmetric(host, TX_CONNECTED, RX_CONNECTED, LANES, &lanes) || !set(host, ADAPT, gear >= 4 ? 1 : 3) ||
+        !set(host, RX_GEAR, gear) || !set(host, RX_LANES, lanes) || !set(host, RX_TERMINATION, 1) ||
+        !set(host, TX_GEAR, gear) || !set(host, TX_LANES, lanes) || !set(host, TX_TERMINATION, 1) ||
+        !set(host, RATE, RATE_B)) return false;
     for (unsigned i = 0; i < sizeof(timers) / sizeof(*timers); ++i)
         if (!set(host, timers[i].attribute, timers[i].value)) return false;
     if (!transition(host, SET, MODE, FAST, GEAR_CHANGED) || !art_set(host, AXI_CYCLES, AXI_MHZ)) return false;
@@ -363,8 +385,8 @@ bool art_ufs_stop(struct ArtUfs *u)
 {
     if (!u || u->state == CLOSED) return false;
     u->state = ENDED;
-    art_put(&u->host, INTERRUPTS, 0);
-    const bool idle = lists_off(&u->host);
+    const bool saved = keep_startup(u), idle = lists_off(&u->host);
     // Turning the host off also stops lists that did not react.
-    return host_off(&u->host) && (idle || lists_idle(&u->host)) && power_down(&u->phy);
+    return host_off(&u->host) && (idle || lists_idle(&u->host)) && power_down(&u->phy) &&
+           art_change(&u->host, CONFIG, REFERENCE, 0) && saved;
 }

@@ -54,6 +54,7 @@ class Ufs:
         self.clocked = self.symbols = True
         self.errors = {}        # result codes by command and attribute
         self.startups = []      # what goes wrong with the next attempts
+        self.losses = 0         # commands that do not reach the device
         self.outcome = "done"   # of a request
         self.ring_events = 0
         self.stopping = False   # the board gives up the link
@@ -64,6 +65,7 @@ class Ufs:
         self.phy = {}
         self.ready = True
         self.held_at = self.released_at = self.enabled_at = self.reference_at = -1000
+        self.phy_survives = False   # a reset of the host
         # Host. Random bits stand for those of others.
         self.kept0, self.kept1 = self.random.getrandbits(32) & ~0x21, self.random.getrandbits(32) & ~0x84000003
         self.events = self.random.getrandbits(32) & OTHERS | UHES | OURS   # nobody cleared them
@@ -73,7 +75,7 @@ class Ufs:
                   UTMRLRSR: 1, ARG1: 0, ARG2: 0, ARG3: 0, SYS1CLK: 403}
         self.phy.update({START: 1, POWER: 1, PHY_RESET: 0, **dict.fromkeys(RECOVERY + INTERFACE, 0)})
         self.linked, self.busy, self.change, self.rung = True, False, 0, 0
-        self.fsm, self.fsm_seen, self.fsm_reads = SLEEPS, False, 0   # reads before the state shows
+        self.fsm, self.fsm_seen, self.fsm_after = SLEEPS, False, 0   # time from the start of the host
         self.local = {0x1560: 2, 0x1561: 2, 0x1568: 5, 0x1569: 1, 0x1580: 2, 0x1581: 2, 0x1583: 5, 0x1584: 1, 0x1587: 6,
                       0x156a: 2, 0x1571: 0x11, 0x15d4: 1, **CLOCKS, 0x155e: 0}
         self.peer = {0x1587: 5}
@@ -88,12 +90,20 @@ class Ufs:
         self.events = self.random.getrandbits(32) & OTHERS
         self.linked = self.busy = self.symbols = self.ready = False
         self.change, self.fsm, self.fsm_seen, self.speed = 0, 0, False, None
-        self.phy = {START: 0, POWER: 0, PHY_RESET: 0, **dict.fromkeys(RECOVERY, 8), **dict.fromkeys(INTERFACE, 0x7f)}
+        if not self.phy_survives:
+            self.phy = {START: 0, POWER: 0, PHY_RESET: 0, **dict.fromkeys(RECOVERY, 8),
+                        **dict.fromkeys(INTERFACE, 0x7f)}
 
     def revive(self):
         self.dead, self.fail_at, self.never, self.stuck, self.errors, self.startups = False, None, set(), {}, {}, []
         self.outcome, self.ring_events, self.lag, self.last = "done", 0, 1, (None, 0)
+        self.losses = self.fsm_after = 0
         self.poisoned.clear()
+
+    @property
+    def fed(self):
+        """The device has its reference clock for long enough."""
+        return self.h[CFG1] & REFERENCE and self.now - self.reference_at >= 50
 
     @property
     def dma(self):
@@ -194,7 +204,7 @@ class Ufs:
             if not value and any(self.phy[r] != 8 for r in RECOVERY):
                 raise Violation("powered down with running receivers")
         elif offset in RECOVERY:
-            if value not in (0, 8) or not value and (not self.phy[POWER] or self.phy[START]):
+            if value not in (0, 8) or not value and not self.phy[POWER]:
                 raise Violation("receiver released too early")
         elif offset == PHY_RESET:
             if value > 1 or not self.h[CFG1] & HELD:
@@ -242,8 +252,7 @@ class Ufs:
         elif offset in (UTRLRSR, UTMRLRSR):
             self.run(offset, value)
         elif not h[HCE]:
-            if offset != IE or value:
-                raise Violation("the host is off")
+            raise Violation("the host is off")
         elif offset in (IE, AHIT, UTRIACR):
             if value:
                 raise Violation("turned on")
@@ -282,6 +291,8 @@ class Ufs:
                 self.released_at = self.now
         if value & ~before & REFERENCE:
             self.reference_at = self.now
+        if before & ~value & REFERENCE and (self.h[HCE] or self.phy[POWER]):
+            raise Violation("the device lost its reference clock")
         self.h[CFG1] = value
 
     def enable(self, value):
@@ -366,18 +377,22 @@ class Ufs:
         elif opcode == GET:
             value = self.fsm if attribute == 0x41 else self.local[attribute]
             if attribute == 0x41:
-                value = 0 if self.fsm_reads else value
-                self.fsm_reads = max(self.fsm_reads - 1, 0)
+                value = value if self.now - self.enabled_at >= self.fsm_after else 0
                 self.fsm_seen = value == SLEEPS
         elif opcode == PEER_GET:
-            value = self.peer[attribute]
+            if not self.linked or self.fsm == SLEEPS:
+                raise Violation("the device cannot answer")
+            value, code = self.peer[attribute], self.losses > 0
+            self.losses -= code
         elif opcode == SET:
             event, name = self.set(attribute, value)
         elif opcode == STARTS:
             code = self.start_link()
         elif opcode == WAKES:
-            if attribute or value or self.fsm != SLEEPS or not self.linked or not self.symbols or h[AHIT]:
+            if attribute or value or self.fsm != SLEEPS or not self.linked or h[AHIT]:
                 raise Violation("woke a link that does not sleep")
+            if not self.symbols or not self.fed:
+                raise Violation("woke a link without its clocks")
             self.fsm, event, name = ACTIVE, UHXS, "awake"
         else:
             raise Violation(f"command {opcode:#x}")
@@ -415,7 +430,7 @@ class Ufs:
         if attribute in (0xd002, 0x9007, 0x155e):
             if self.linked:
                 raise Violation("the link runs already")
-        elif not awake or not self.h[CFG1] & REFERENCE or self.now - self.reference_at < 50:
+        elif not awake or not self.fed:
             raise Violation("the gear changed too early")
         if attribute not in self.local and attribute not in TIMERS:
             raise Violation(f"attribute {attribute:#x}")
@@ -486,7 +501,8 @@ class UfsTest(Bridge):
         h = device.h
         self.assertEqual((h[HCE], h[UTRLRSR], h[UTMRLRSR], h[IE], h[AHIT], h[UTRIACR] >> 31), (1, 1, 0, 0, 0, 0))
         self.assertEqual((h[UTRLBAU] << 32 | h[UTRLBA], h[UTRLDBR], h[UTMRLDBR]), (LIST, 0, 0))
-        self.assertTrue(device.linked and device.fsm == ACTIVE)
+        self.assertEqual(h[SYS1CLK], 450)
+        self.assertTrue(device.linked and device.fed and device.fsm != SLEEPS)
         for slot in (0, 1, device.h[CAP] & 31):
             self.assertEqual(self.submit(slot), DONE)
 
@@ -506,6 +522,7 @@ class UfsTest(Bridge):
         self.assertEqual((h[HCE], h[UTRLRSR], h[UTMRLRSR], h[UTRLDBR], h[UTMRLDBR]), (0, 0, 0, 0, 0))
         self.assertEqual([phy[r] for r in (POWER, *RECOVERY)], [0, 8, 8])
         self.assertTrue(all(phy[r] & 0x40 for r in INTERFACE))
+        self.assertFalse(h[CFG1] & REFERENCE)
 
     def recover(self, device, number=0):
         """After any failure. Either path is enough, and now and then both are tried."""
@@ -518,7 +535,7 @@ class UfsTest(Bridge):
             self.cold(device)
 
     def test_adopt(self):
-        for seed, state in enumerate((SLEEPS, ACTIVE, 0, SLEEPS, ACTIVE)):
+        for seed, state in enumerate((SLEEPS, ACTIVE, 3, SLEEPS, 2)):
             for lag in (0, 1, POLLS):
                 device = self.fresh(seed, lag=lag, fsm=state)
                 others = device.events & OTHERS
@@ -527,8 +544,6 @@ class UfsTest(Bridge):
                 # Requests that the firmware has forgotten
                 device.h[UTRLDBR], device.h[UTMRLDBR] = (0, 0x80000001, 0x7fffffff)[seed % 3], (0, 2)[seed % 2]
                 phy, config = dict(device.phy), (device.h[CFG0], device.h[CFG1], device.h[STARTUP])
-                if state != SLEEPS:
-                    device.fsm = ACTIVE
                 self.assertEqual(self.adopt(), [1, 0x70010000, lanes, gear, rate])
                 self.assertEqual(device.events & OTHERS, others)
                 self.assertEqual((device.phy, device.h[CFG0], device.h[CFG1], device.h[STARTUP]), (phy, *config))
@@ -570,7 +585,7 @@ class UfsTest(Bridge):
     def test_cold_start(self):
         for seed in range(4):
             for lag in (0, 1, POLLS):
-                device = self.fresh(seed)
+                device = self.fresh(seed, phy_survives=seed > 1)
                 if seed % 2:
                     self.assertEqual(self.adopt()[0], 1)
                 device.lag = lag
@@ -628,13 +643,16 @@ class UfsTest(Bridge):
                     self.recover(device)
 
     def test_sleep_before_start(self):
-        """The transmitter must sleep before the link starts. The limit counts the questions."""
-        for reads in (1, POLLS, POLLS + 1):
-            device = self.fresh(fsm_reads=reads)
+        """The transmitter must sleep before the link starts. It gets 100 ms after the first look."""
+        for after, ok in ((0, 1), (100_500, 1), (101_500, 0)):
+            device = self.fresh(lag=0, fsm_after=after)
             self.calibrated(device)
-            starts = device.writes.count(START)
-            self.assertEqual(self.link()[0], 1)
-            self.assertEqual(device.writes.count(START) - starts, reads > POLLS)
+            starts, began = device.writes.count(START), device.now
+            self.assertEqual(self.link()[0], ok)
+            self.assertEqual(device.writes.count(START) - starts, 0 if ok else 2)
+            self.assertLess(device.now - began, 320_000)
+            if not ok:
+                self.recover(device)
 
     def test_gear(self):
         device = self.fresh()
@@ -649,10 +667,13 @@ class UfsTest(Bridge):
         for gear in (0, 6, 7, ONES):
             self.assertEqual(self.step("g", gear), 0)
         self.assertEqual(device.accesses, before)
+        for losses in (2, 3):
+            device.losses = losses
+            self.assertEqual(self.step("g", 4), losses < 3)
+        self.recover(device)
 
     def test_gear_limits(self):
         device = self.fresh(3)
-        device.h[CFG1] &= ~REFERENCE   # turned on with the first gear
         self.assertEqual(self.adopt()[0], 1)
         for host, local, peer in ((3, 6, 5), (5, 3, 5), (6, 6, 3)):
             device.h[PARAM] = 0x8f | host << 4
@@ -754,9 +775,9 @@ class UfsTest(Bridge):
         device = self.fresh()
         if phase == "adopt":
             device.h[UTRLDBR] = device.h[UTMRLDBR] = 2
+            device.h[CFG1] &= ~REFERENCE
             return device, self.adopt
         if phase in ("gear", "submit"):
-            device.h[CFG1] &= ~REFERENCE
             self.assertEqual(self.adopt()[0], 1)
             return device, (lambda: self.call("g", 4)) if phase == "gear" else (lambda: [self.submit() == DONE])
         if phase == "stop":
@@ -881,6 +902,16 @@ class UfsTest(Bridge):
         self.assertEqual(self.step("s"), 1)
         self.assertEqual(device.accesses, before)
         self.cold(device)
+        # A board may cut the power after the stop.
+        device = self.fresh()
+        device.fail_at = device.accesses + 1
+        self.assertEqual(self.step("x"), 0)
+        self.stopped(device)
+        device.reset()
+        before = device.accesses
+        self.assertEqual(self.step("s"), 1)
+        self.assertEqual(device.accesses, before)
+        self.cold(device)
 
     def test_order(self):
         device = self.fresh()
@@ -901,13 +932,14 @@ class UfsTest(Bridge):
         fatal = [(IS, 0, 1 << i) for i in range(32) if FATAL >> i & 1]
         every = {"adopt": [(IE, 0, 1), (IE, 0, 1 << 16), (AHIT, 0, 1 << 12), (UTRIACR, 0, 1 << 31),
                            (UTRLBA, 0, 1 << 10), (UTRLBA, 1 << 14, 0), (UTRLBAU, 1, 0), (UTRLBAU, 0, 2),
-                           (UTRLRSR, 1, 0), (IS, 0, UTRCS), (IS, 0, UHXS), (IS, 0, UCCS), *fatal],
+                           (UTRLRSR, 1, 0), (IS, 0, UTRCS), (IS, 0, UHXS), (IS, 0, UCCS), *fatal,
+                           (CFG1, REFERENCE, 0), (SYS1CLK, 1 << 6, 0)],
                  "start": [(STARTUP, 1 << 31, 0), (STARTUP, 1 << 5, 0), (CFG1, HELD, 0), (CFG1, 0, HELD), (START, 1, 0),
                            (POWER, 1, 0), (INTERFACE[0], 0, 0x40), (INTERFACE[1], 0, 0x40)],
                  "link": [(IE, 0, 1), (CFG1, SELECT, 0), (CFG1, REFERENCE, 0), (CFG1, NO_CHECK, 0), (CFG0, 0, 1),
                           (CFG0, 0, 0x20), (SYS1CLK, 2, 0), (UTRLBA, 1 << 14, 0), (UTRLBAU, 1, 0), (UTRLRSR, 1, 0)],
-                 "gear": [(CFG1, REFERENCE, 0), (IS, 0, UPMS)],
-                 "stop": [(POWER, 0, 1), (INTERFACE[0], 0x40, 0), (INTERFACE[1], 0x40, 0)]}
+                 "gear": [(IS, 0, UPMS)],
+                 "stop": [(POWER, 0, 1), (INTERFACE[0], 0x40, 0), (INTERFACE[1], 0x40, 0), (CFG1, 0, REFERENCE)]}
         for phase, bits in every.items():
             for number, (register, low, high) in enumerate(bits):
                 device, run = self.bring(phase)
