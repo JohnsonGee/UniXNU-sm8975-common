@@ -176,6 +176,7 @@ class Board:
         self.style = 0         # how a running branch reports: clear, NOC state or hardware gating
         self.reads = self.writes = self.accesses = 0
         self.fail_at = None
+        self.warm = {}         # reads before a branch reports that it runs
         self.up = set()        # powered domains
         self.locked = set()    # fixed PLL mode registers
         self.config = dict.fromkeys(ROOTS, 0)  # configuration in effect
@@ -267,7 +268,8 @@ class Board:
         value = self.get(address)
         if address in self.states:
             name = self.states[address]
-            runs = self.hz(name) and name not in self.stuck
+            runs = self.hz(name) and name not in self.stuck and self.warm.get(name, 0) <= 0
+            self.warm[name] = self.warm.get(name, 0) - 1
             if "silent" in CLOCKS[name][4] or not runs:
                 value |= OFF
             elif self.style == 1:
@@ -318,6 +320,9 @@ class Board:
             value = self.pll(name, address - PLLS[name], before, value)
         elif not self.expected(address):
             raise Violation(f"unknown register {address:#x}")
+        for bit, name in self.votes.get(address, {}).items():
+            if (value & ~before) >> bit & 1:
+                self.warm[name] = self.lag
         if address in self.states:
             value &= ~(15 << 28 | 2)   # status
         self.store[address] = value
@@ -522,6 +527,8 @@ class Clock(Bridge):
         self.assertEqual((self.off("GPU_HUB"), votes()), (1, (1, 0)))
         self.assertEqual((self.off("UFS_AXI"), votes()), (1, (1, 0)))
         self.assertEqual((self.off("UFS_AGGRE"), votes()), (1, (0, 0)))
+        self.assertEqual(self.rate("UFS_AXI", 100000000), 1)
+        self.assertEqual((self.on("UFS_AXI"), self.on("UFS_AGGRE"), self.off("UFS_AGGRE"), votes()), (1, 1, 1, (1, 0)))
 
     def test_votes_of_the_firmware_stay(self):
         device = self.attach()
@@ -536,7 +543,9 @@ class Clock(Bridge):
         self.assertEqual((self.rate("GPU_GMU", 556000000, 191), device.factors["GPU_PLL"]), (0, (0, 0)))
         self.assertEqual(self.rate("GPU_GMU", 556000000, 192), 1)
         self.assertEqual((self.on("GPU_GMU"), self.off("GPU_GMU")), (1, 1))
-        self.assertEqual(self.rate("GPU_GMU", 556000000, 52), 1)   # calibrated by now
+        # It is calibrated by now, so the level of each rate is enough.
+        for hz, level in RATES["GMU"].items():
+            self.assertEqual((self.rate("GPU_GMU", hz, level - 1), self.rate("GPU_GMU", hz, level)), (0, 1))
 
     def test_pll_under_hardware_votes(self):
         device = self.attach()
@@ -676,6 +685,19 @@ class Clock(Bridge):
                 self.assertEqual({a: device.get(a) for a in final if a != PLL_VOTES},
                                  {a: v for a, v in final.items() if a != PLL_VOTES}, (target, access))
         self.assertGreater(reported, sum(total) * 0.9)
+
+    def test_source_votes_are_returned(self):
+        """Turning off the last user succeeds only if the vote for its source is gone."""
+        for access in range(1, 20):
+            device = self.attach()
+            self.assertEqual((self.rate("UFS_AXI", 450000000), self.on("UFS_AXI")), (1, 1))
+            device.fail_at = device.accesses + access
+            ok = self.off("UFS_AXI")
+            if ok:
+                self.assertEqual(device.get(PLL_VOTES), device.others[PLL_VOTES])
+            if not device.dead:
+                break
+        self.assertGreater(access, 4)
 
     def test_counts_have_a_limit(self):
         self.attach()

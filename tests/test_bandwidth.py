@@ -134,6 +134,12 @@ class Bandwidth(Bridge):
                     name: expected(name, {}, released) for name in used
                     if (released or name not in SHARED) and name != "CN0"})
 
+    def test_half_requests(self):
+        for request in ((1, 0), (0, 1)):
+            device = self.attach()
+            self.assertEqual(self.ask("GPU", *request), 1)
+            self.assertEqual(self.votes(device), {name: expected(name, {"GPU": request}, False) for name in PATHS["GPU"]})
+
     def test_rounding(self):
         device = self.attach()
         self.assertEqual(self.call("e"), [1])
@@ -183,6 +189,12 @@ class Bandwidth(Bridge):
 
     def test_late_acknowledgement(self):
         device = self.attach()
+        device.delay = None
+        self.assertEqual(self.ask("QUP4", 1, 1), 0)
+        device.delay = 1
+        device.drain()
+        self.assertEqual((self.ask("QUP4", 0, 0), self.votes(device)["QUP4"]), (1, COMMIT))
+        # The lost request may have replaced a confirmed one, so that is sent again.
         device.delay = None
         self.assertEqual(self.ask("QUP4", 1, 1), 0)
         device.delay = 1

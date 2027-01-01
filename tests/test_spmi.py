@@ -241,6 +241,15 @@ class SpmiTest(Bridge):
         device.others = [(9, 0x8f, SECURE), (9, 0x8f, SECURE), (9, 0x8f, SECURE)]
         self.assertEqual(self.drive(1, pin=FAR), 0)
         self.assertEqual(device.commands, 0)
+        # The last address, pin and strength, in the first channel
+        device = self.attach()
+        device.channels, device.others = [(3, 0x90, US)] * 5, [(31, 0x99, US)] * 3
+        device.pins[63, 18] = Gpio()
+        self.assertEqual(self.drive(1, 2, 3, (63, 18)), 1)
+        self.settled(device, 1, 2, 3, (63, 18))
+        device.channels[0] = (4, 0x90, US)
+        device.pins[4, 9] = Gpio()
+        self.assertEqual(self.drive(1, pin=(4, 9)), 1)
         # The largest table, with the pin at its end.
         device = self.start(Arbiter())
         device.channels, device.others = [theirs] * 8190 + [ours], [theirs]
