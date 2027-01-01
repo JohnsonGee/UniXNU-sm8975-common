@@ -87,7 +87,8 @@ bool art_capture_start(struct ArtCapture *capture, const struct ArtCsiStream *st
 // image begins or stop succeeds. An error does not name its image, so the
 // buffers around it come back as DAMAGED too. Once an end is lost, or while the
 // hardware runs out of buffers, an end may be that of an earlier image, and
-// buffers come back one image later.
+// buffers come back one image later. All this takes for granted that the end of
+// an image is reported before the next image is complete.
 enum ArtCaptureResult art_capture_next(struct ArtCapture *capture, struct ArtCaptureReport *report);
 
 // Give a buffer to a running capture, for example one that came back. It must
