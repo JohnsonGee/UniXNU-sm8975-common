@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (c) 2027, JohnsonGee
 
-"""Run the PMIC GPIO and USB repeater kit against a simulated SPMI arbiter."""
+"""Run the PMIC GPIO, ADC and USB repeater kit against a simulated SPMI arbiter."""
 import itertools
+import math
 import unittest
 
 from bridge import ONES, Bridge, Violation
@@ -89,12 +90,71 @@ class Repeater:
         self.log.append((register, value))
 
 
+class Adc:
+    """Memory that the firmware of the ADC looks at after a request."""
+    settings = (0x4b, 0x4e, *range(0x4f, 0x56), 0xe5)
+
+    def __init__(self):
+        self.memory = {at: 0x2a for at in range(0x40, 0x100)}
+        self.memory.update({0x45: 1, 0x46: 0, 0x4a: 0, 0x6e: 0, 0xe5: 0, 0x50: 0})
+        self.codes = {(1, 0x44): 0x8000, (39, 0x47): 0x1234}
+        self.requests = 0
+        self.slow = 0       # reads during which the firmware ignores a request
+        self.late = 0       # reads of the state before a conversion ends, or None for never
+        self.waiting = None
+        self.conversions = []
+
+    def load(self, register):
+        m = self.memory
+        if m[0xe5]:
+            if self.slow:
+                self.slow -= 1
+            else:
+                self.work()
+        if register == 0x4a and self.waiting and self.late is not None:
+            if self.late:
+                self.late -= 1
+            else:
+                code = self.codes.get(self.waiting)
+                self.waiting = None
+                if code is None:
+                    m[0x46], m[0x6e] = 0x80, 1
+                else:
+                    m[0x4a], m[0x46] = 1, 1
+                    m[0x5c], m[0x5d] = code & 255, code >> 8
+        return m[register]
+
+    def store(self, register, value):
+        m = self.memory
+        if m[0xe5]:
+            raise Violation("change of a request that the firmware has not taken")
+        m[register] = value
+        if register == 0xe5:
+            self.requests += 1
+
+    def work(self):
+        m = self.memory
+        m[0xe5] = 0
+        if m[0x4b] == 1:
+            m[0x4a] = m[0x46] = 0
+        if m[0x4e] == 1:
+            m[0x46] = m[0x6e] = 0
+        m[0x4b] = m[0x4e] = 0
+        if not m[0x50] & 0x80:
+            return
+        if (m[0x50], m[0x51], m[0x52] & 0x3c, m[0x53] & 0x87, m[0x55] & 15) != (0x80, 1, 0x14, 0x80, 2):
+            raise Violation("settings of the ADC")
+        self.waiting = m[0x4f], m[0x54]
+        self.conversions.append(self.waiting)
+
+
 class Arbiter:
     def __init__(self, version=0x80050000):
         self.version = version
         self.time = 0            # pauses
         self.pins = {PIN: Gpio(), OTHER: Gpio(), FAR: Gpio()}
         self.repeater = Repeater(self)
+        self.adc = Adc()
         # Channel: slave, peripheral and owner. The first and last entries of a
         # peripheral belong to other processors.
         self.channels = [(0, 1, SECURE), (3, 0x90, SECURE), (3, 0x90, US), (5, 0x91, US), (3, 0x90, SECURE)]
@@ -186,7 +246,8 @@ class Arbiter:
         operation, register, extra = value >> 27, value >> 4 & 0xff, value & 0x7fff00f
         if operation != (window == "read") or extra:
             raise Violation(f"command {value:#x}")
-        part = self.repeater if (slave & 31, peripheral) == (REPEATER, 0xfd) else self.pins[slave, peripheral - 0x87]
+        part = self.repeater if (slave & 31, peripheral) == (REPEATER, 0xfd) else \
+            self.adc if (slave, peripheral) == (0, 0x90) else self.pins[slave, peripheral - 0x87]
 
         def fetch():
             self.result[channel] = part.load(register)
@@ -409,6 +470,116 @@ class SpmiTest(Bridge):
                     self.assertEqual(self.call("o", POLLS), [1])
                     self.assertEqual(self.drive(0), 1)
                 self.settled(device, 0)
+
+
+class SensorTest(Bridge):
+    source, harness = "ArtPower/Spmi.c", "spmi.c"
+    FAILED, BUSY, DONE = range(3)
+
+    def attach(self, **settings):
+        device = Arbiter()
+        device.channels = [(0, 0x90, SECURE), (0, 0x90, US), (3, 0x90, US), (0, 0x91, US), (0, 0x90, SECURE)]
+        device.others = [(0, 0x90, US), (9, 0x8f, US)]
+        for name, value in settings.items():
+            setattr(device.adc, name, value)
+        if self.kit:
+            self.device = device
+        else:
+            self.start(device)
+        self.assertEqual(self.call("o", POLLS), [1])
+        return device
+
+    def measure(self, slave=1, channel=0x44, tries=8):
+        for _ in range(tries):
+            if (state := self.call("s", slave, channel)[0]) != self.BUSY:
+                break
+        if state != self.DONE:
+            return state
+        for _ in range(tries):
+            if (state := self.call("a", 0)[0]) != self.BUSY:
+                break
+        return state
+
+    def test_inputs(self):
+        device = self.attach()
+        for (slave, channel), code in device.adc.codes.items():
+            self.assertEqual(self.measure(slave, channel), code << 4 | self.DONE)
+        self.assertEqual(device.adc.conversions, list(device.adc.codes))
+        # The other bits stay.
+        self.assertEqual([device.adc.memory[at] for at in (0x52, 0x53, 0x55)], [0x16, 0xa8, 0x22])
+        self.assertEqual(self.measure(2, 0x44), self.FAILED)
+        # The error is gone with the next request.
+        self.assertEqual(self.measure(), 0x8000 << 4 | self.DONE)
+
+    def test_turns(self):
+        """A request waits for the firmware, for the last result and for its own."""
+        self.attach(slow=3, late=4)
+        self.assertEqual(self.measure(), 0x8000 << 4 | self.DONE)
+        device = self.attach()
+        device.adc.memory[0x45] = 0
+        self.assertEqual((self.measure(), device.writes), (self.BUSY, 0))
+        device.adc.memory[0x45] = 1
+        device.adc.memory[0x4a] = 1
+        self.assertEqual(self.call("s", 1, 0x44), [self.BUSY])
+        self.assertEqual(self.measure(), 0x8000 << 4 | self.DONE)
+        device = self.attach(late=None)
+        self.assertEqual(self.measure(39, 0x47), self.BUSY)
+        # The late result of a request that was given up
+        device.adc.late = 0
+        self.assertEqual(self.measure(), 0x8000 << 4 | self.DONE)
+
+    def test_other_owner(self):
+        device = self.attach()
+        device.channels = [(0, 0x90, SECURE), (1, 0x90, US), (0, 0x91, US)]
+        self.assertEqual(self.call("o", POLLS), [1])
+        self.assertEqual((self.measure(), device.commands), (self.FAILED, 0))
+
+    def test_every_access_can_fail(self):
+        device = self.attach()
+        first = device.accesses
+        self.assertEqual(self.measure(), 0x8000 << 4 | self.DONE)
+        for stays in (False, True):
+            for number in range(first + 1, device.accesses + 1):
+                faulty = self.attach()
+                faulty.fault, faulty.stays_dead = number, stays
+                result = self.measure()
+                self.assertIn(result & 15, (self.FAILED, self.BUSY, self.DONE))
+                if result & 15 == self.DONE:
+                    # A read command that got lost repeats the byte before it.
+                    self.assertIn(result >> 4, (0x8000, 0x8001, 0))
+                    self.assertFalse(stays)
+
+    def test_pins(self):
+        device = self.attach()
+        device.channels[2] = (3, 0x90, US)
+        gpio = device.pins[PIN]
+        gpio.registers[0x10] = 0
+        for level in (0, 1):
+            gpio.registers[0x10] = 0x80 | level
+            self.assertEqual(self.call("i", *PIN), [1 + level])
+        for changes in ({"mode": 1}, {"enable": 0}):
+            gpio.set(**changes)
+            self.assertEqual(self.call("i", *PIN), [0])
+            gpio.set(mode=0, enable=0x80)
+        self.assertEqual(self.call("i", 3, 8), [0])
+        gpio.registers[4] = 0x11
+        self.assertEqual((self.call("i", *PIN), device.writes), ([0], 0))
+
+    def test_curve(self):
+        """This Steinhart-Hart equation agrees with the table of the vendor within 0.08 degrees."""
+        self.attach()
+
+        def celsius(ohms):
+            x = math.log(ohms / 1e5)
+            return 1 / (0.003354281 + 2.381775e-4 * x + 2.644434e-6 * x ** 2 + 9.765878e-8 * x ** 3) - 273.15
+        last = -40 * 1024
+        for code in [*range(0xffff, 0, -97), 0]:
+            value = self.call("t", code)[0]
+            value -= (value >> 31) << 32
+            self.assertGreaterEqual(value, last)
+            last = value
+            exact = -40 if code == 0xffff else 128 if not code else celsius(code * 1e5 / (0xffff - code))
+            self.assertAlmostEqual(value / 1024, min(max(exact, -40), 128), delta=0.16)
 
 
 class RepeaterTest(Bridge):
