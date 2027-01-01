@@ -458,9 +458,10 @@ class UfsTest(Bridge):
     def setUpClass(cls):
         super().setUpClass()
         # Kit and device take turns, which is several times faster on one processor.
-        allowed = os.sched_getaffinity(0)
-        os.sched_setaffinity(0, {random.choice(sorted(allowed))})
-        cls.addClassCleanup(os.sched_setaffinity, 0, allowed)
+        if hasattr(os, "sched_setaffinity"):
+            allowed = os.sched_getaffinity(0)
+            os.sched_setaffinity(0, {random.choice(sorted(allowed))})
+            cls.addClassCleanup(os.sched_setaffinity, 0, allowed)
 
     def fresh(self, seed=0, **options):
         """A new device for the same process."""

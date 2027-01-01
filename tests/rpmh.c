@@ -6,6 +6,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include "ArtPower/Rpmh.h"
 
 static void need(void *p, size_t n) { if (n && fread(p, 1, n, stdin) != n) abort(); }
@@ -23,6 +27,9 @@ static void commands(unsigned n, const struct ArtCommand *c)
 
 int main(void)
 {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+#endif
     int op;
     while ((op = getchar()) != EOF) {
         struct ArtCommand out[ART_VRM_COMMANDS];

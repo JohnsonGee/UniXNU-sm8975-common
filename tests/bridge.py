@@ -4,12 +4,15 @@
 """Run a kit in a sanitized process and serve its register accesses from Python."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / "kits"
 ONES = 0xffffffff
+# The C library of Windows warns about scanf.
+HOST_FLAGS = ["-D_CRT_SECURE_NO_WARNINGS"] if sys.platform == "win32" else []
 
 
 class Violation(Exception):
@@ -22,11 +25,11 @@ class Bridge(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        folder = tempfile.TemporaryDirectory()
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.addClassCleanup(folder.cleanup)
-        cls.exe = Path(folder.name) / "kit"
+        cls.exe = Path(folder.name) / "kit.exe"
         subprocess.run(["clang", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fno-omit-frame-pointer",
-                        "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{KIT}",
+                        "-fsanitize=address,undefined", "-fno-sanitize-recover=all", *HOST_FLAGS, f"-I{KIT}",
                         *(KIT / name for name in cls.source.split()), ROOT / "tests" / cls.harness, "-o", cls.exe],
                        check=True)
 

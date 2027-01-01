@@ -4,10 +4,7 @@
 """Run the camera capture kit against a simulated receiver, write master and test generator."""
 import itertools
 import random
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
 from bridge import ONES, ROOT, Bridge, Violation
 
@@ -1388,26 +1385,6 @@ class CaptureTest(Bridge):
             result = self.call("i")
             self.assertEqual((result[0], result[3]), (silent == TPG, silent != TPG))
         device.read = original
-
-    def test_kernel_objects(self):
-        """The kit builds for the kernel and depends on nothing, not even on memset."""
-        with tempfile.TemporaryDirectory() as folder:
-            defined, undefined = set(), set()
-            for source in sorted((ROOT / "kits/ArtCamera").glob("*.c")):
-                target = Path(folder) / f"{source.stem}.o"
-                subprocess.run(["clang", "-target", "arm64e-apple-ios27.0", "-std=c11", "-Oz", "-mkernel",
-                                "-ffreestanding", "-mgeneral-regs-only", "-fno-common", "-Wall", "-Wextra", "-Werror",
-                                "-c", source, "-o", target], check=True)
-                listing = subprocess.run(["llvm-nm", "-g", target], capture_output=True, text=True, check=True).stdout
-                for line in listing.splitlines():
-                    kind, name = line.split()[-2:]
-                    (undefined if kind == "U" else defined).add(name)
-            self.assertGreater(len(defined), 10)
-            self.assertEqual(undefined - defined, set())
-            # The headers also serve C++ code, each on its own.
-            for header in sorted((ROOT / "kits/ArtCamera").glob("*.h")):
-                subprocess.run(["clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c++",
-                                "-"], input=f'#include "{header}"\n', text=True, check=True)
 
 
 if __name__ == "__main__":

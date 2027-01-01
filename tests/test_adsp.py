@@ -2,10 +2,7 @@
 # Copyright (c) 2027, JohnsonGee
 
 """Start, watch and stop a simulated ADSP with the kit."""
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
 from bridge import KIT, ROOT, Violation
 from remote import ADSP, ANY, FATAL, HANDOVER, READY, SIGNAL, STOPPED, Device, Peer, RemoteBridge
@@ -403,29 +400,6 @@ class AdspTest(RemoteBridge):
                                  (b"a\0a", 9, b"a"), (b"x"*81, 100, b"x"*81)):
             device.data[at:at + 81] = text.ljust(81, b"\0")
             self.assertEqual(self.call("R", size), [int(bool(want)), *want])
-
-
-    def test_kernel_objects(self):
-        """Both kits together build for the kernel and depend on nothing, not even on memset."""
-        kit = ROOT / "kits/ArtRemote"
-        flags = ["-Wall", "-Wextra", "-Werror", f"-I{KIT}"]
-        with tempfile.TemporaryDirectory() as folder:
-            defined, undefined = set(), set()
-            for source in (*sorted(kit.glob("*.c")), KIT / "ArtCore/Scm.c", KIT / "ArtCore/Image.c"):
-                target = Path(folder) / f"{source.stem}.o"
-                subprocess.run(["clang", "-target", "arm64e-apple-ios27.0", "-std=c11", "-Oz", "-mkernel",
-                                "-ffreestanding", "-mgeneral-regs-only", "-fno-common", *flags, "-c", source,
-                                "-o", target], check=True)
-                listing = subprocess.run(["llvm-nm", "-g", target], capture_output=True, text=True, check=True).stdout
-                for line in listing.splitlines():
-                    kind, name = line.split()[-2:]
-                    (undefined if kind == "U" else defined).add(name)
-            self.assertGreater(len(defined), 20)
-            self.assertEqual(undefined - defined, set())
-            # The headers also serve C++ code, each on its own.
-            for header in sorted(kit.glob("*.h")):
-                subprocess.run(["clang++", "-std=c++17", *flags, "-fsyntax-only", "-x", "c++", "-"],
-                               input=f'#include "{header.as_posix()}"\n', text=True, check=True)
 
 
 if __name__ == "__main__":

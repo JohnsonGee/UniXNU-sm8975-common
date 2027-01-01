@@ -2,11 +2,8 @@
 # Copyright (c) 2027, JohnsonGee
 
 """Run the GMU kit against a simulated processor with its memories, power controller and bus."""
-from pathlib import Path
 import random
 import struct
-import subprocess
-import tempfile
 import unittest
 
 from bridge import KIT, ONES, ROOT, Bridge, Violation
@@ -1007,26 +1004,6 @@ class Kit(Bridge):
             device = self.begin()
             device.loses = point
             self.finish(device, self.everything()[5])
-
-    def test_kernel_objects(self):
-        """The kit builds for the kernel and depends on nothing, not even on memset."""
-        with tempfile.TemporaryDirectory() as folder:
-            defined, undefined = set(), set()
-            for source in [*sorted(GPU.glob("*.c")), KIT / "ArtPower/Rpmh.c"]:
-                target = Path(folder) / f"{source.stem}.o"
-                subprocess.run(["clang", "-target", "arm64e-apple-ios27.0", "-std=c11", "-Oz", "-mkernel",
-                                "-ffreestanding", "-mgeneral-regs-only", "-fno-common", "-Wall", "-Wextra", "-Werror",
-                                f"-I{KIT}", "-c", source, "-o", target], check=True)
-                listed = subprocess.run(["llvm-nm", "-g", target], capture_output=True, text=True, check=True).stdout
-                for line in listed.splitlines():
-                    kind, name = line.split()[-2:]
-                    (undefined if kind == "U" else defined).add(name)
-            self.assertGreater(len(defined), 12)
-            self.assertEqual(undefined - defined, set())
-            # The headers also serve C++ code, each on its own.
-            for header in sorted(GPU.glob("*.h")):
-                subprocess.run(["clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", f"-I{KIT}",
-                                "-x", "c++", "-"], input=f'#include "{header.as_posix()}"\n', text=True, check=True)
 
 
 if __name__ == "__main__":

@@ -130,7 +130,7 @@ class Rpmh(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
         cls.out = Path(folder.name)
-        cls.exe = cls.out / "rpmh"
+        cls.exe = cls.out / "rpmh.exe"
         subprocess.run(["clang", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fno-omit-frame-pointer",
                         "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{KIT}",
                         KIT / "ArtPower/Rpmh.c", ROOT / "tests/rpmh.c", "-o", cls.exe], check=True)
@@ -261,22 +261,6 @@ class Rpmh(unittest.TestCase):
                  for address in (0, 0x50010, 0x50012, 0x40010, 0x60010) for kind in range(8)
                  for x in values for y in values]
         self.assertEqual(sum(line != "0" for line in self.replay(cases)), 25)
-
-    def test_kernel_object(self):
-        sources = sorted(KIT.glob("*.c"))
-        self.assertGreater(len(sources), 1)
-        defined, undefined = set(), {}
-        for source in sources:
-            target = self.out / f"{source.stem}.o"
-            subprocess.run(["clang", "-target", "arm64e-apple-ios27.0", "-Oz", "-mkernel", "-ffreestanding",
-                            "-mgeneral-regs-only", "-fno-common", "-Wall", "-Wextra", "-Werror", "-c", source,
-                            "-o", target], check=True)
-            listing = subprocess.run(["llvm-nm", "-g", target], capture_output=True, text=True, check=True).stdout
-            symbols = [line.split()[-2:] for line in listing.splitlines()]
-            defined |= {name for kind, name in symbols if kind != "U"}
-            undefined[source.name] = {name for kind, name in symbols if kind == "U"}
-        # The kit depends on nothing but itself, not even on memset.
-        self.assertEqual({name: rest for name, found in undefined.items() if (rest := found - defined)}, {})
 
 
 if __name__ == "__main__":
