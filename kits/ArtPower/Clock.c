@@ -181,7 +181,7 @@ static const struct {
     uint8_t root, source, select, divider;
     uint16_t level;
 } rates[] = {
-    {0, 0, 0, 0, 0, 0},
+    {0, 0, 0, 0, 1, 0},
     {25000000, ROOT_UFS_AXI, SOURCE_GPLL0, 6, 23, 56},
     {100000000, ROOT_UFS_AXI, SOURCE_GPLL0, 6, 5, 56},
     {225000000, ROOT_UFS_AXI, SOURCE_GPLL5, 3, 7, 128},
@@ -345,7 +345,7 @@ static const struct { uint32_t branch; uint8_t user, block; } standing[] = {
     {0x81ac, ART_VIDEOCC, ART_VIDEOCC}, {0x819c, ART_VIDEOCC, ART_VIDEOCC},
     {0x8198, ART_VIDEOCC, ART_VIDEOCC},
     {0xa0004, ART_MCLKCC, ART_GCC}, {0x40e0, ART_MCLKCC, ART_MCLKCC},
-    {0x26004, ART_CAMCC, ART_GCC}, {0x26024, ART_CAMCC, ART_GCC},
+    {0x26004, ART_CAMCC, ART_GCC}, {0x26028, ART_CAMCC, ART_GCC}, {0x26024, ART_CAMCC, ART_GCC},
     {0x21308, ART_CAMCC, ART_CAMCC}, {0x2139c, ART_CAMCC, ART_CAMCC},
     {0x213e0, ART_CAMCC, ART_CAMCC}, {0x213d8, ART_CAMCC, ART_CAMCC},
     {0x21360, ART_CAMCC, ART_CAMCC}, {0x213d0, ART_CAMCC, ART_CAMCC},

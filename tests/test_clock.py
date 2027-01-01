@@ -182,7 +182,7 @@ RESETS = {"UFS": (0x177000, 0), "USB": (0x139000, 0), "USB2_PHY": (0x112000, 0),
 PHYS = {"UFS_TX0": 0x177058, "UFS_RX0": 0x177068, "UFS_RX1": 0x1770ec, "USB_PIPE": 0x139074, "PCIE_PIPE": 0x16b0a8}
 # Register clocks of each controller: first those in GCC, then its own
 GATES = {"GPUCC": (0x171004, 0x17101c), "VIDEOCC": (0x132004, 0x132028), "MCLKCC": (0x1a0004,),
-         "CAMCC": (0x126004, 0x126024)}
+         "CAMCC": (0x126004, 0x126028, 0x126024)}
 STANDING = {"GPUCC": (0x3d993a4, 0x3d99704, 0x3d990e4, 0x3d99008, 0x3d98060, 0x3d993e8, 0x3d99004, 0x3d990cc),
             "VIDEOCC": (0x20f8168, 0x20f81e4, 0x20f81e0, 0x20f81a0, 0x20f81ac, 0x20f819c, 0x20f8198),
             "MCLKCC": (0x17640e0,),
@@ -932,9 +932,11 @@ class Clock(Bridge):
             # Computed from the clock, domain and PLL tables in the camcc-art and gcc-art modules of
             # Madrid OS4.0.37.0.XEOCNXM for the same clocks at the same rates, without this kit.
             self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),
-                             "5a469aa744e56c43d81009259337490e5a0e01d8d5c80da5ab20b5aed2eacb48")
+                             "5263a4957bb5aab78a865a8e60dd1fb96e7a7eabf1a1ab454919effd4ce43fa1")
             self.run_steps(self.camera_down(CAMERA_CLOCKS))
             self.check_camera_off(device)
+            # The crystal undivided, as the vendor driver leaves a root.
+            self.assertEqual({device.get(ROOTS[name][0] + 4) for name in CAMERA}, {0x100001})
 
     def test_camera_bus_failures(self):
         steps = self.camera_up(FEW_CLOCKS) + self.camera_down(FEW_CLOCKS)
