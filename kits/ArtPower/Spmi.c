@@ -4,8 +4,9 @@
 // through the observer channels of the application processor, writes through
 // channels that only their owner may use.
 enum {
-    VERSION = 0x0, CHANNELS = 0x4, CHANNEL_MASK = 0x1fff,
-    MAP = 0x3000, OWNERS = 0x2a000,           // four bytes per channel, owners of bus 0
+    VERSION = 0x0, CHANNELS = 0x4, CHANNELS1 = 0x8, CHANNEL_MASK = 0x1fff, LIMIT = 0x2000,
+    MAP = 0x3000,                             // four bytes per channel
+    OWNERS = 0x2a000, OWNERS1 = 0x3b000,      // likewise, counted from the first channel of each bus
     OBSERVERS = 0xc0000, OBSERVER_BYTES = 0x20,
     WRITERS = 0x500000, WRITER_BYTES = 0x200,
     COMMAND = 0x0, STATUS = 0x8, WRITE_DATA = 0x10, READ_DATA = 0x18,
@@ -55,10 +56,14 @@ static bool store(struct ArtSpmi *s, uint32_t channel, uint32_t at, uint8_t valu
 static bool find(const struct ArtSpmi *s, uint32_t peripheral, uint32_t *channel)
 {
     bool found = false;
-    for (uint32_t i = 0; i < s->channels; ++i) {
-        const uint32_t map = art_get(&s->io, MAP + 4*i);
-        if ((map & PERIPHERAL) != peripheral || (art_get(&s->io, OWNERS + 4*i) & OWNER) != US) continue;
-        *channel = i;
+    const bool second = peripheral >= ART_SPMI_BUS1 << 8;
+    const uint32_t first = second ? s->channels : 0, count = second ? s->others : s->channels;
+    peripheral &= PERIPHERAL;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t map = art_get(&s->io, MAP + 4*(first + i));
+        if ((map & PERIPHERAL) != peripheral ||
+            (art_get(&s->io, (second ? OWNERS1 : OWNERS) + 4*i) & OWNER) != US) continue;
+        *channel = first + i;
         found = true;
     }
     return found;
@@ -80,16 +85,19 @@ bool art_spmi_open(struct ArtSpmi *s, const struct ArtIo *io)
     s->last = s->channels = 0;
     if (!art_io_bind(&s->io, io)) return false;
     const uint32_t version = art_get(&s->io, VERSION), channels = art_get(&s->io, CHANNELS);
-    if (version >> 28 != 8 || channels == UINT32_MAX) return false;
+    const uint32_t others = art_get(&s->io, CHANNELS1);
+    if (version >> 28 != 8 || channels == UINT32_MAX || others == UINT32_MAX ||
+        (channels & CHANNEL_MASK) + (others & CHANNEL_MASK) > LIMIT) return false;
     // Failed, denied and dropped. Version 8.5 moved the last two.
     s->failures = version < 0x80050000 ? 0x0e : 0x62;
+    s->others = others & CHANNEL_MASK;
     s->channels = channels & CHANNEL_MASK;
     return s->channels;
 }
 
 bool art_pmic_pin_drive(struct ArtSpmi *s, const struct ArtPmicPin *p, bool high)
 {
-    if (!s || !p || p->slave > 31 || !p->pin || p->pin > ART_PMIC_PINS ||
+    if (!s || !p || p->slave >= 2*ART_SPMI_BUS1 || !p->pin || p->pin > ART_PMIC_PINS ||
         !p->strength || p->strength > 3 || !finish(s)) return false;
     uint32_t channel;
     uint8_t type, subtype;

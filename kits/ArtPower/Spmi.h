@@ -6,10 +6,13 @@
 extern "C" {
 #endif
 
-enum { ART_PMIC_PINS = 18 };  // of the largest PMIC. Others have fewer.
+enum {
+    ART_PMIC_PINS = 18,   // of the largest PMIC. Others have fewer.
+    ART_SPMI_BUS1 = 32    // added to a slave address on bus 1
+};
 
 struct ArtPmicPin {
-    uint8_t slave, pin;  // address on bus 0, and the GPIO counted from 1
+    uint8_t slave, pin;  // address on bus 0 or bus 1, and the GPIO counted from 1
     uint8_t supply;      // input that sets the high level, numbered by the PMIC
     uint8_t strength;    // 1 low, 2 medium, 3 high
 };
@@ -18,7 +21,8 @@ struct ArtPmicPin {
 struct ArtSpmi {
     struct ArtIo io;
     uint32_t last;      // status register of the last command
-    uint32_t channels;  // zero while closed
+    uint32_t channels;  // of bus 0, zero while closed
+    uint32_t others;    // those of bus 1, which follow
     uint32_t failures;  // status bits that report an error
 };
 

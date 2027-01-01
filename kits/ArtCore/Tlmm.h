@@ -40,6 +40,9 @@ bool art_pin_set(const struct ArtTlmm *tlmm, unsigned pin, const struct ArtPin *
 bool art_pin_write(const struct ArtTlmm *tlmm, unsigned pin, bool high);
 bool art_pin_read(const struct ArtTlmm *tlmm, unsigned pin, bool *high);
 
+// The reset line of the UFS device. It is no GPIO and needs no listing.
+bool art_ufs_device_reset(const struct ArtTlmm *tlmm, bool asserted);
+
 // Route an edge of a GPIO input to the application processor. Older edges are
 // discarded, so read the level after arming. Acknowledge before servicing the
 // device, otherwise an edge during the service is lost.

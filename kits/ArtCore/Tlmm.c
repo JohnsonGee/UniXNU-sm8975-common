@@ -7,6 +7,7 @@ enum {
     SHARED = 1 << 11, OWNED = 1 << 12,   // a pin shared with another processor and its claim
     STRONG = 1 << 13,                    // selects the I2C pull-up
     INPUT_HIGH = 1 << 0, DRIVE_HIGH = 1 << 1,
+    UFS_RELEASE = 0x1f2000,
     IRQ_ENABLE = 1 << 0, IRQ_POLARITY = 1 << 1, IRQ_EDGES = 3 << 2, IRQ_RISING = 1 << 2, IRQ_FALLING = 2 << 2,
     IRQ_DETECT = 1 << 4, IRQ_TARGETS = 7 << 8, IRQ_TARGET = 3 << 8
 };
@@ -65,6 +66,13 @@ bool art_pin_write(const struct ArtTlmm *t, unsigned pin, bool high)
 {
     uint32_t at, value;
     return load(t, pin, CONTROL, &at, &value) && (value & (FUNCTION | OUTPUT)) == OUTPUT && drive(t, pin, high);
+}
+
+bool art_ufs_device_reset(const struct ArtTlmm *t, bool asserted)
+{
+    if (!t || !t->io.read32) return false;
+    const uint32_t value = art_get(&t->io, UFS_RELEASE);
+    return value != UINT32_MAX && art_set(&t->io, UFS_RELEASE, asserted ? value & ~1u : value | 1);
 }
 
 bool art_pin_read(const struct ArtTlmm *t, unsigned pin, bool *high)

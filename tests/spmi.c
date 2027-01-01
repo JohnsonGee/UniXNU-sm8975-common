@@ -15,7 +15,7 @@ static void arguments(void)
     }
     // A bad request is refused without an access.
     spmi.channels = 1;
-    static const struct ArtPmicPin bad[] = {{32, 9, 2, 1}, {3, 0, 2, 1}, {3, 19, 2, 1}, {3, 9, 2, 0}, {3, 9, 2, 4}};
+    static const struct ArtPmicPin bad[] = {{64, 9, 2, 1}, {3, 0, 2, 1}, {3, 19, 2, 1}, {3, 9, 2, 0}, {3, 9, 2, 4}};
     for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); ++i) require(!art_pmic_pin_drive(&spmi, &bad[i], true));
     require(!art_pmic_pin_drive(&spmi, 0, true));
 }

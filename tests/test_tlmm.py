@@ -50,6 +50,7 @@ class Tlmm:
         self.stuck = None
         self.dead = False
         self.delivered = []
+        self.storage = 0x5a000000   # its other bits must stay
 
     def tick(self):
         pass
@@ -61,12 +62,20 @@ class Tlmm:
         return self.pins[pin], field
 
     def read(self, offset):
+        if offset == 0x1f2000:
+            return ONES if self.dead else self.storage
         pin, field = self.locate(offset)
         if self.dead:
             return ONES
         return {0: pin.control, 4: pin.level & ~1 | pin.pad(), 8: pin.interrupt, 12: pin.status}[field]
 
     def write(self, offset, value):
+        if offset == 0x1f2000:
+            if value >> 1 != self.storage >> 1:
+                raise Violation("unknown bits of the storage reset changed")
+            if not self.dead and self.stuck is None:
+                self.storage = value
+            return
         pin, field = self.locate(offset)
         self.writes += 1
         if self.dead or field == self.stuck:
@@ -271,6 +280,16 @@ class TlmmTest(Bridge):
             if state is not None and state[1] != INPUT:
                 expected = int(state[1] == HIGH)
             self.assertEqual(self.call("r", pin), [1, expected])
+
+    def test_storage_reset(self):
+        device = self.attach()
+        for asserted in (0, 1, 1, 0):
+            self.assertEqual(self.call("u", asserted)[0], 1)
+            self.assertEqual(device.storage & 1, 1 - asserted)
+        device.stuck = 0
+        self.assertEqual((self.call("u", 1)[0], self.call("u", 0)[0]), (0, 1))
+        device.dead = True
+        self.assertEqual(self.call("u", 0)[0], 0)
 
 
 if __name__ == "__main__":

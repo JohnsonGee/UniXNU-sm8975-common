@@ -11,22 +11,28 @@ static void refused(const struct ArtTlmm *tlmm, unsigned pin)
             !art_pin_acknowledge(tlmm, pin));
 }
 
+static void closed(const struct ArtTlmm *tlmm)
+{
+    refused(tlmm, 48);
+    require(!art_ufs_device_reset(tlmm, true));
+}
+
 static void arguments(void)
 {
     static const uint8_t pins[] = {48, 225}, beyond[] = {48, 226};
     struct ArtTlmm tlmm = {0};
     const struct ArtIo io = bridge(1);
-    refused(0, 48);
-    refused(&tlmm, 48);
+    closed(0);
+    closed(&tlmm);
     for (unsigned i = 0; i < 4; ++i) {
         const struct ArtIo bad = incomplete(i);
         require(art_tlmm_open(&tlmm, &io, pins, 2) && !art_tlmm_open(&tlmm, &bad, pins, 2));
-        refused(&tlmm, 48);
+        closed(&tlmm);
     }
     require(!art_tlmm_open(0, &io, pins, 2) && !art_tlmm_open(&tlmm, 0, pins, 2) &&
             !art_tlmm_open(&tlmm, &io, 0, 2) && !art_tlmm_open(&tlmm, &io, pins, 0) &&
             !art_tlmm_open(&tlmm, &io, beyond, 2));
-    refused(&tlmm, 48);
+    closed(&tlmm);
     // No access happens for a pin the board did not list.
     require(art_tlmm_open(&tlmm, &io, pins, 2));
     for (unsigned pin = 0; pin < 600; ++pin) if (pin != 48 && pin != 225) refused(&tlmm, pin);
@@ -66,6 +72,8 @@ int main(void)
             ok = art_pin_disarm(&tlmm, first);
         } else if (op == 'p') {
             ok = art_pin_pending(&tlmm, first, &value);
+        } else if (op == 'u') {
+            ok = art_ufs_device_reset(&tlmm, first);
         } else if (op == 'c') {
             ok = art_pin_acknowledge(&tlmm, first);
         } else {

@@ -11,7 +11,7 @@ MODE, SUPPLY, PULL, INPUT, LEVEL, BUFFER, ENABLE = 0x40, 0x41, 0x42, 0x43, 0x44,
 SETTINGS = (MODE, SUPPLY, PULL, LEVEL, BUFFER, ENABLE)
 # Supplies per GPIO subtype.
 SUBTYPES = {0x10: 1, 0x11: 2, 0x12: 2, 0x13: 3, 0x14: 2, 0x15: 3}
-PIN, OTHER = (3, 9), (5, 10)
+PIN, OTHER, FAR = (3, 9), (5, 10), (41, 8)   # the last one is on bus 1
 
 
 class Gpio:
@@ -37,10 +37,12 @@ class Gpio:
 class Arbiter:
     def __init__(self, version=0x80050000):
         self.version = version
-        self.pins = {PIN: Gpio(), OTHER: Gpio()}
+        self.pins = {PIN: Gpio(), OTHER: Gpio(), FAR: Gpio()}
         # Channel: slave, peripheral and owner. The first and last entries of a
         # peripheral belong to other processors.
         self.channels = [(0, 1, SECURE), (3, 0x90, SECURE), (3, 0x90, US), (5, 0x91, US), (3, 0x90, SECURE)]
+        # The same PMIC address with another peripheral exists on both buses.
+        self.others = [(3, 0x90, SECURE), (9, 0x8f, US), (9, 0x8f, SECURE)]
         self.status, self.data, self.result = {}, {}, {}
         self.busy = None         # a command that has not finished, and its effect
         self.delay = 0           # polls before a command finishes, or None for never
@@ -52,6 +54,10 @@ class Arbiter:
         self.dead = False
         self.stays_dead = False
         self.unsent = False      # a command was lost on a channel without a status
+
+    @property
+    def every(self):
+        return self.channels + self.others
 
     def damaged(self):
         self.accesses += 1
@@ -77,7 +83,7 @@ class Arbiter:
     def locate(self, offset):
         for window, base, stride in (("read", 0xc0000, 0x20), ("write", 0x500000, 0x200)):
             channel, field = divmod(offset - base, stride)
-            if 0 <= channel < len(self.channels):
+            if 0 <= channel < len(self.every):
                 return window, channel, field
         raise Violation(f"access to {offset:#x}")
 
@@ -88,10 +94,14 @@ class Arbiter:
             return self.version
         if offset == 4:
             return 0xabd << 13 | len(self.channels)
-        for base, value in ((0x3000, lambda c: c[0] << 8 | c[1] | 1 << 31 | 1 << 13), (0x2a000, lambda c: c[2] | 0x50)):
+        if offset == 8:
+            return 0x123 << 13 | len(self.others)
+        for base, table, value in ((0x3000, self.every, lambda c: c[0] << 8 | c[1] | 1 << 31 | 1 << 13),
+                                   (0x2a000, self.channels, lambda c: c[2] | 0x50),
+                                   (0x3b000, self.others, lambda c: c[2] | 0x50)):
             index = (offset - base) // 4
-            if 0 <= index < len(self.channels):
-                return value(self.channels[index])
+            if 0 <= index < len(table):
+                return value(table[index])
         window, channel, field = self.locate(offset)
         if field == 8:
             return self.status.get((window, channel), 0)
@@ -104,7 +114,8 @@ class Arbiter:
         if self.damaged():
             self.unsent |= not field and not self.status.get((window, channel))
             return
-        slave, peripheral, owner = self.channels[channel]
+        slave, peripheral, owner = self.every[channel]
+        slave += 32 * (channel >= len(self.channels))
         if self.busy:
             raise Violation("access while a command is running")
         if window == "write" and owner != US:
@@ -161,6 +172,8 @@ class SpmiTest(Bridge):
             self.assertEqual(self.drive(1, 1, 2, OTHER), 1)
             self.settled(device, 1, 1, 2, OTHER)
             self.settled(device, 1)
+            self.assertEqual(self.drive(1, 1, 1, FAR), 1)
+            self.settled(device, 1, 1, 1, FAR)
 
     def test_no_glitch(self):
         """The pad goes from its old level straight to the new one."""
@@ -219,25 +232,32 @@ class SpmiTest(Bridge):
         device.channels = [ours, theirs, ours, theirs, theirs]
         self.assertEqual(self.drive(1), 1)
         self.assertEqual(set(device.data), {2})
+        # Each bus has its own addresses and owners.
+        device = self.start(Arbiter())
+        device.others = []
+        self.assertEqual((self.call("o", POLLS), self.drive(1, pin=FAR), self.drive(1)), ([1], 0, 1))
+        device = self.attach()
+        self.assertEqual((self.drive(1, pin=(9, 8)), self.drive(1, pin=(35, 9))), (0, 0))
+        device.others = [(9, 0x8f, SECURE), (9, 0x8f, SECURE), (9, 0x8f, SECURE)]
+        self.assertEqual(self.drive(1, pin=FAR), 0)
+        self.assertEqual(device.commands, 0)
         # The largest table, with the pin at its end.
         device = self.start(Arbiter())
-        device.channels = [theirs] * 8190 + [ours]
+        device.channels, device.others = [theirs] * 8190 + [ours], [theirs]
         self.assertEqual(self.call("o", POLLS), [1])
         self.assertEqual(self.drive(1), 1)
         self.settled(device, 1)
 
     def test_unknown_arbiters(self):
+        ours = (3, 0x90, US)
         for version in (0, 0x70000000, 0x7fffffff, 0x90000000, ONES):
             device = self.start(Arbiter(version))
             self.assertEqual(self.call("o", POLLS), [0])
             self.assertEqual(self.drive(1), 0)
             self.assertEqual(device.commands, 0)
-        for channels in ([], None):
+        for channels, fault in (([], None), ([ours], 2), ([ours], 3), ([ours] * 8190, None)):
             device = self.start(Arbiter())
-            if channels is None:
-                device.fault = 2
-            else:
-                device.channels = channels
+            device.channels, device.fault = channels, fault
             self.assertEqual(self.call("o", POLLS), [0])
 
     def test_error_status(self):
