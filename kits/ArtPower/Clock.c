@@ -12,12 +12,15 @@ enum {
     // PLLs
     MODE = 0x0, OPERATION = 0x4, FACTOR = 0x10, ALPHA = 0x14, USER = 0x18, TUNING = 0x20, TEST = 0x2c,
     OUTPUT = 1 << 0, RELEASED = 1 << 2, UNCALIBRATED = 1 << 8, TAKEN = 1 << 13, TAKE = 1 << 14,
-    OUTPUTS = 7, VOTED_ON = 1 << 25, RUN = 1, CALIBRATION = 0x44440000,
+    OUTPUTS = 7, POST_DIVIDERS = 0xff << 10, VOTED_ON = 1 << 25, RUN = 1, CALIBRATION = 0x44440000,
     CRYSTAL = 19200000,
     FROM_CRYSTAL = 2,
     // Users of a clock or domain. HALF marks one that did not turn off completely.
     // It cannot be turned on until turning it off succeeds.
-    LIMIT = UINT8_MAX - 1, HALF = UINT8_MAX
+    LIMIT = UINT8_MAX - 1, HALF = UINT8_MAX,
+    // Recorded with a rate while its root may be on either side of a switch. The
+    // PLL must run on, but no clock can be turned on.
+    MOVING = 0x80
 };
 static const uint32_t CLOCK_OFF = 1u << 31, LOCKED = 1u << 31, POWERED = 1u << 31;
 
@@ -31,11 +34,15 @@ enum {
     ROOT_USB_PHY_AUX, ROOT_PCIE_AUX, ROOT_PCIE_PHY_AUX, ROOT_PCIE_RCHNG, ROOT_GMU, ROOT_HUB,
     ROOT_VIDEO_CTL, ROOT_VIDEO_CORE, ROOT_VIDEO_BITSTREAM, ROOT_VIDEO_APV, ROOT_MCLK1, ROOT_MCLK2,
     ROOT_MCLK3, ROOT_MCLK4,
+    ROOT_CAM_SLOW_AHB, ROOT_CAM_FAST_AHB, ROOT_CAM_NOC, ROOT_CAM_CPHY_RX, ROOT_CAM_IFE_LITE, ROOT_CAM_LITE_CSID,
+    ROOT_CAM_XO, ROOT_CAM_PHY0_TIMER, ROOT_CAM_PHY1_TIMER, ROOT_CAM_PHY2_TIMER, ROOT_CAM_PHY3_TIMER,
+    ROOT_CAM_PHY4_TIMER, ROOT_CAM_PHY5_TIMER,
     ROOTS
 };
 enum {
     SOURCE_CRYSTAL, SOURCE_GPLL0, SOURCE_GPLL0_GPU, SOURCE_GPLL0_GPU_DIV, SOURCE_GPLL4, SOURCE_GPLL5,
-    SOURCE_GPU_PLL, SOURCE_VIDEO_PLL0, SOURCE_VIDEO_PLL1, SOURCE_VIDEO_PLL2, SOURCE_VIDEO_PLL3
+    SOURCE_GPU_PLL, SOURCE_VIDEO_PLL0, SOURCE_VIDEO_PLL1, SOURCE_VIDEO_PLL2, SOURCE_VIDEO_PLL3,
+    SOURCE_CAM_PLL
 };
 
 // State register, vote register and bit, controller, root clock
@@ -100,6 +107,34 @@ static const struct {
     [ART_CAMERA_MCLK2] = {0x4050, 0x4050, 0, ART_MCLKCC, ROOT_MCLK2, CHECKED},
     [ART_CAMERA_MCLK3] = {0x406c, 0x406c, 0, ART_MCLKCC, ROOT_MCLK3, CHECKED},
     [ART_CAMERA_MCLK4] = {0x4088, 0x4088, 0, ART_MCLKCC, ROOT_MCLK4, CHECKED},
+    [ART_CAMERA_HF_AXI] = {0x26014, 0x26014, 0, ART_GCC, 0, SILENT},
+    [ART_CAMERA_SF_AXI] = {0x2601c, 0x2601c, 0, ART_GCC, 0, SILENT},
+    [ART_CAM_TOP_AHB] = {0x21378, 0x21378, 0, ART_CAMCC, ROOT_CAM_SLOW_AHB, CHECKED},
+    [ART_CAM_TOP_FAST_AHB] = {0x21368, 0x21368, 0, ART_CAMCC, ROOT_CAM_FAST_AHB, CHECKED},
+    [ART_CAMNOC_NRT_AXI] = {0x212f8, 0x212f8, 0, ART_CAMCC, ROOT_CAM_NOC, CHECKED},
+    [ART_CAMNOC_RT_AXI] = {0x212e4, 0x212e4, 0, ART_CAMCC, ROOT_CAM_NOC, CHECKED},
+    [ART_CAM_CORE_AHB] = {0x21344, 0x21344, 0, ART_CAMCC, ROOT_CAM_SLOW_AHB, SILENT},
+    [ART_CAM_TITAN_MNOC_HF] = {0x213a4, 0x213a4, 0, ART_CAMCC, 0, CHECKED},
+    [ART_CAM_TITAN_MNOC_SF] = {0x213b4, 0x213b4, 0, ART_CAMCC, 0, CHECKED},
+    [ART_CAM_QDSS_DEBUG_XO] = {0x2132c, 0x2132c, 0, ART_CAMCC, ROOT_CAM_XO, CHECKED},
+    [ART_CAM_CSID_CSIPHY_RX] = {0x20020, 0x20020, 0, ART_CAMCC, ROOT_CAM_CPHY_RX, CHECKED},
+    [ART_CAM_IFE_LITE_AHB] = {0x2119c, 0x2119c, 0, ART_CAMCC, ROOT_CAM_SLOW_AHB, CHECKED},
+    [ART_CAM_IFE_LITE] = {0x2115c, 0x2115c, 0, ART_CAMCC, ROOT_CAM_IFE_LITE, CHECKED},
+    [ART_CAM_IFE_LITE_CPHY_RX] = {0x21198, 0x21198, 0, ART_CAMCC, ROOT_CAM_CPHY_RX, CHECKED},
+    [ART_CAM_IFE_LITE_CSID] = {0x21188, 0x21188, 0, ART_CAMCC, ROOT_CAM_LITE_CSID, CHECKED},
+    [ART_CAMNOC_RT_IFE_LITE] = {0x2116c, 0x2116c, 0, ART_CAMCC, ROOT_CAM_IFE_LITE, CHECKED},
+    [ART_CAM_CSIPHY0] = {0x2001c, 0x2001c, 0, ART_CAMCC, ROOT_CAM_CPHY_RX, CHECKED},
+    [ART_CAM_CSI0PHYTIMER] = {0x20018, 0x20018, 0, ART_CAMCC, ROOT_CAM_PHY0_TIMER, CHECKED},
+    [ART_CAM_CSIPHY1] = {0x20040, 0x20040, 0, ART_CAMCC, ROOT_CAM_CPHY_RX, CHECKED},
+    [ART_CAM_CSI1PHYTIMER] = {0x2003c, 0x2003c, 0, ART_CAMCC, ROOT_CAM_PHY1_TIMER, CHECKED},
+    [ART_CAM_CSIPHY2] = {0x20060, 0x20060, 0, ART_CAMCC, ROOT_CAM_CPHY_RX, CHECKED},
+    [ART_CAM_CSI2PHYTIMER] = {0x2005c, 0x2005c, 0, ART_CAMCC, ROOT_CAM_PHY2_TIMER, CHECKED},
+    [ART_CAM_CSIPHY3] = {0x20080, 0x20080, 0, ART_CAMCC, ROOT_CAM_CPHY_RX, CHECKED},
+    [ART_CAM_CSI3PHYTIMER] = {0x2007c, 0x2007c, 0, ART_CAMCC, ROOT_CAM_PHY3_TIMER, CHECKED},
+    [ART_CAM_CSIPHY4] = {0x200a0, 0x200a0, 0, ART_CAMCC, ROOT_CAM_CPHY_RX, CHECKED},
+    [ART_CAM_CSI4PHYTIMER] = {0x2009c, 0x2009c, 0, ART_CAMCC, ROOT_CAM_PHY4_TIMER, CHECKED},
+    [ART_CAM_CSIPHY5] = {0x200c0, 0x200c0, 0, ART_CAMCC, ROOT_CAM_CPHY_RX, CHECKED},
+    [ART_CAM_CSI5PHYTIMER] = {0x200bc, 0x200bc, 0, ART_CAMCC, ROOT_CAM_PHY5_TIMER, CHECKED},
 };
 
 // Command registers. The configuration follows.
@@ -124,10 +159,23 @@ static const struct { uint32_t command; uint8_t block; } roots[ROOTS] = {
     [ROOT_MCLK2] = {0x4038, ART_MCLKCC},
     [ROOT_MCLK3] = {0x4054, ART_MCLKCC},
     [ROOT_MCLK4] = {0x4070, ART_MCLKCC},
+    [ROOT_CAM_SLOW_AHB] = {0x20104, ART_CAMCC},
+    [ROOT_CAM_FAST_AHB] = {0x200dc, ART_CAMCC},
+    [ROOT_CAM_NOC] = {0x212cc, ART_CAMCC},
+    [ROOT_CAM_CPHY_RX] = {0x21064, ART_CAMCC},
+    [ROOT_CAM_IFE_LITE] = {0x21144, ART_CAMCC},
+    [ROOT_CAM_LITE_CSID] = {0x21170, ART_CAMCC},
+    [ROOT_CAM_XO] = {0x21348, ART_CAMCC},
+    [ROOT_CAM_PHY0_TIMER] = {0x20000, ART_CAMCC},
+    [ROOT_CAM_PHY1_TIMER] = {0x20024, ART_CAMCC},
+    [ROOT_CAM_PHY2_TIMER] = {0x20044, ART_CAMCC},
+    [ROOT_CAM_PHY3_TIMER] = {0x20064, ART_CAMCC},
+    [ROOT_CAM_PHY4_TIMER] = {0x20084, ART_CAMCC},
+    [ROOT_CAM_PHY5_TIMER] = {0x200a4, ART_CAMCC},
 };
 
 // The divider field holds twice the ratio minus one. The level covers the root
-// clock and its PLL.
+// clock and its PLL. The first entry is the crystal, where a camera root rests.
 static const struct {
     uint32_t hz;
     uint8_t root, source, select, divider;
@@ -205,8 +253,22 @@ static const struct {
     {19200000, ROOT_MCLK2, SOURCE_CRYSTAL, 0, 1, 56},
     {19200000, ROOT_MCLK3, SOURCE_CRYSTAL, 0, 1, 56},
     {19200000, ROOT_MCLK4, SOURCE_CRYSTAL, 0, 1, 56},
+    {80000000, ROOT_CAM_SLOW_AHB, SOURCE_CAM_PLL, 2, 14, 64},
+    {300000000, ROOT_CAM_FAST_AHB, SOURCE_CAM_PLL, 2, 3, 64},
+    {400000000, ROOT_CAM_NOC, SOURCE_CAM_PLL, 1, 5, 64},
+    {480000000, ROOT_CAM_CPHY_RX, SOURCE_CAM_PLL, 1, 4, 64},
+    {400000000, ROOT_CAM_IFE_LITE, SOURCE_CAM_PLL, 1, 5, 56},
+    {480000000, ROOT_CAM_LITE_CSID, SOURCE_CAM_PLL, 1, 4, 64},
+    {19200000, ROOT_CAM_XO, SOURCE_CRYSTAL, 0, 1, 52},
+    {400000000, ROOT_CAM_PHY0_TIMER, SOURCE_CAM_PLL, 3, 1, 52},
+    {400000000, ROOT_CAM_PHY1_TIMER, SOURCE_CAM_PLL, 3, 1, 52},
+    {400000000, ROOT_CAM_PHY2_TIMER, SOURCE_CAM_PLL, 3, 1, 52},
+    {400000000, ROOT_CAM_PHY3_TIMER, SOURCE_CAM_PLL, 3, 1, 52},
+    {400000000, ROOT_CAM_PHY4_TIMER, SOURCE_CAM_PLL, 3, 1, 52},
+    {400000000, ROOT_CAM_PHY5_TIMER, SOURCE_CAM_PLL, 3, 1, 52},
 };
 enum { RATES = sizeof(rates) / sizeof(*rates) };
+_Static_assert(RATES <= MOVING, "a rate does not fit its record");
 
 // PLLs that run while the application processor votes for them. The second
 // register holds votes for the outputs to the GPU.
@@ -218,12 +280,17 @@ static const struct { uint32_t mode, wanted[2]; } sources[SOURCE_GPU_PLL] = {
     [SOURCE_GPLL4] = {0x4000, {1 << 4, 0}},
     [SOURCE_GPLL5] = {0x5000, {1 << 5, 0}}};
 
-// PLLs that belong to one root clock. Leaving reset calibrates them at 1306 MHz,
-// which needs its own level.
-static const struct { uint32_t base, user; uint8_t block, level; } plls[] = {
-    {0x0, 0, ART_GPUCC, 192}, {0x0, 0x400, ART_VIDEOCC, 52}, {0x1000, 0, ART_VIDEOCC, 52},
-    {0x2000, 0, ART_VIDEOCC, 52}, {0x3000, 0, ART_VIDEOCC, 52}};
-static const uint32_t tuning[3] = {0xa5c400e7, 0x0a806160, 0xf51dea20};
+// A PLL belongs to one root clock and follows its rate, or has a rate of its own
+// and serves many. Leaving reset calibrates them at 1306 MHz, which needs its own
+// level.
+static const struct { uint32_t base, user, tuning, hz; uint8_t block, level; } plls[] = {
+    {0x0, 0, 0x0a806160, 0, ART_GPUCC, 192},
+    {0x0, 0x400, 0x0a806160, 0, ART_VIDEOCC, 52},
+    {0x1000, 0, 0x0a806160, 0, ART_VIDEOCC, 52},
+    {0x2000, 0, 0x0a806160, 0, ART_VIDEOCC, 52},
+    {0x3000, 0, 0x0a806160, 0, ART_VIDEOCC, 52},
+    // The vendor driver writes this tuning and skips its second table. Linux has the same for this PLL on Hawi.
+    {0x0, 0x8400, 0x0a8060e0, 1200000000, ART_CAMCC, 52}};
 
 // Domains that other processors vote for cannot be seen turning off. A domain
 // without a status register reports in the next register.
@@ -246,7 +313,9 @@ static const struct {
     [ART_VIDEO_VPP1_DOMAIN] = {0x80e0, 0, ART_VIDEOCC, 15, false},
     [ART_VIDEO_APV_DOMAIN] = {0x807c, 0, ART_VIDEOCC, 15, false},
     [ART_VIDEO_MM_DOMAIN] = {0x81b4, 0, ART_VIDEOCC, 2, false},
-    [ART_VIDEO_CX_DOMAIN] = {0x81cc, 0, ART_VIDEOCC, 15, false}};
+    [ART_VIDEO_CX_DOMAIN] = {0x81cc, 0, ART_VIDEOCC, 15, false},
+    [ART_CAM_TITAN_TOP_CX_DOMAIN] = {0x21388, 0, ART_CAMCC, 15, false},
+    [ART_CAM_TITAN_TOP_DOMAIN] = {0x21330, 0, ART_CAMCC, 15, false}};
 
 static const struct { uint32_t control; uint8_t block, bit; } resets[ART_RESETS] = {
     [ART_UFS_RESET] = {0x77000, ART_GCC, 0},
@@ -275,7 +344,13 @@ static const struct { uint32_t branch; uint8_t user, block; } standing[] = {
     {0x81e0, ART_VIDEOCC, ART_VIDEOCC}, {0x81a0, ART_VIDEOCC, ART_VIDEOCC},
     {0x81ac, ART_VIDEOCC, ART_VIDEOCC}, {0x819c, ART_VIDEOCC, ART_VIDEOCC},
     {0x8198, ART_VIDEOCC, ART_VIDEOCC},
-    {0xa0004, ART_MCLKCC, ART_GCC}, {0x40e0, ART_MCLKCC, ART_MCLKCC}};
+    {0xa0004, ART_MCLKCC, ART_GCC}, {0x40e0, ART_MCLKCC, ART_MCLKCC},
+    {0x26004, ART_CAMCC, ART_GCC}, {0x26024, ART_CAMCC, ART_GCC},
+    {0x21308, ART_CAMCC, ART_CAMCC}, {0x2139c, ART_CAMCC, ART_CAMCC},
+    {0x213e0, ART_CAMCC, ART_CAMCC}, {0x213d8, ART_CAMCC, ART_CAMCC},
+    {0x21360, ART_CAMCC, ART_CAMCC}, {0x213d0, ART_CAMCC, ART_CAMCC},
+    {0x21364, ART_CAMCC, ART_CAMCC}, {0x213a0, ART_CAMCC, ART_CAMCC},
+    {0x212f4, ART_CAMCC, ART_CAMCC}};
 
 static void rest(const struct ArtIo *io, unsigned microseconds)
 {
@@ -353,6 +428,12 @@ bool art_domain_off(struct ArtClocks *c, unsigned domain)
     return true;
 }
 
+// The rate of a root, whether or not its switch is confirmed.
+static unsigned recorded(const struct ArtClocks *c, unsigned root)
+{
+    return c->rates[root] & ~(unsigned)MOVING;
+}
+
 // Vote for the PLLs of all current rates and one more, and drop own votes that
 // no longer serve any.
 static bool vote(struct ArtClocks *c, unsigned more)
@@ -361,7 +442,7 @@ static bool vote(struct ArtClocks *c, unsigned more)
     for (unsigned v = 0; v < 2; ++v) {
         uint32_t wanted = 0;
         for (unsigned r = 0; r < ROOTS; ++r) {
-            const unsigned source = rates[r ? c->rates[r] : more].source;
+            const unsigned source = rates[r ? recorded(c, r) : more].source;
             if (source < SOURCE_GPU_PLL) wanted |= sources[source].wanted[v];
         }
         if (!(wanted | c->added[v])) continue;
@@ -381,9 +462,19 @@ static bool pll_stop(struct ArtClocks *c, unsigned pll)
     return change(io, plls[pll].base + MODE, OUTPUT, 0) && art_set(io, plls[pll].base + OPERATION, 0);
 }
 
-static bool pll_run(struct ArtClocks *c, unsigned pll, uint32_t hz, unsigned level)
+// The records of the other roots tell whether one of them needs a PLL.
+static bool pll_used(const struct ArtClocks *c, unsigned pll, unsigned root)
 {
+    for (unsigned r = 1; r < ROOTS; ++r)
+        if (r != root && rates[recorded(c, r)].source == SOURCE_GPU_PLL + pll) return true;
+    return false;
+}
+
+static bool pll_run(struct ArtClocks *c, unsigned root, unsigned rate, unsigned level)
+{
+    const unsigned pll = rates[rate].source - SOURCE_GPU_PLL;
     const struct ArtIo *io = &c->io[plls[pll].block];
+    const uint32_t shared = plls[pll].hz, hz = shared ? shared : rates[rate].hz * ((rates[rate].divider + 1u) / 2);
     const uint32_t base = plls[pll].base, factor = hz / CRYSTAL;
     const uint32_t alpha = (uint32_t)(((uint64_t)(hz % CRYSTAL) << 16) / CRYSTAL);
     const uint32_t mode = art_get(io, base + MODE), operation = art_get(io, base + OPERATION);
@@ -392,13 +483,16 @@ static bool pll_run(struct ArtClocks *c, unsigned pll, uint32_t hz, unsigned lev
         return false;
     const bool runs = mode & OUTPUT && operation & RUN;
     if (!runs && mode & UNCALIBRATED && level < plls[pll].level) return false;
-    bool ok = runs || change(io, base + USER, OUTPUTS, OUTPUTS);
+    if (!c->rates[root]) c->rates[root] = (uint8_t)(MOVING | rate);
+    if (runs && mode & LOCKED && pll_used(c, pll, root)) return true;
+    const uint32_t outputs = shared ? OUTPUTS | POST_DIVIDERS : OUTPUTS;
+    bool ok = (runs && !shared) || change(io, base + USER, outputs, (plls[pll].user | OUTPUTS) & outputs);
     if (ok && !runs && !(old & UINT16_MAX)) {
         // First use since reset
         ok = art_set(io, base + FACTOR, CALIBRATION) && art_set(io, base + USER, plls[pll].user | OUTPUTS) &&
              art_set(io, base + USER + 4, 2) && art_set(io, base + TEST, 0) && art_set(io, base + TEST + 4, 0);
-        for (unsigned i = 0; ok && i < 3; ++i) ok = art_set(io, base + TUNING + 4*i, tuning[i]);
-        ok = ok && change(io, base + MODE, OUTPUT, 0);
+        ok = ok && art_set(io, base + TUNING, 0xa5c400e7) && art_set(io, base + TUNING + 4, plls[pll].tuning) &&
+             art_set(io, base + TUNING + 8, 0xf51dea20) && change(io, base + MODE, OUTPUT, 0);
     }
     ok = ok && change(io, base + FACTOR, UINT16_MAX, factor) && art_set(io, base + ALPHA, alpha);
     // A PLL out of reset takes new factors only on request.
@@ -427,6 +521,35 @@ static bool select_rate(const struct ArtIo *io, unsigned root, unsigned rate)
     return art_reaches(io, command, UPDATE, 0);
 }
 
+// Take a rate back and stop its source with the last user. The roots of a shared
+// PLL return to the crystal first because a root cannot leave a source that stopped.
+static bool rate_drop(struct ArtClocks *c, unsigned root)
+{
+    const unsigned rate = recorded(c, root), source = rates[rate].source;
+    if (source >= SOURCE_GPU_PLL) {
+        const unsigned pll = source - SOURCE_GPU_PLL;
+        if (plls[pll].hz) {
+            c->rates[root] = (uint8_t)(MOVING | rate);
+            if (!select_rate(&c->io[roots[root].block], root, 0)) return false;
+        }
+        if (!pll_used(c, pll, root) && !pll_stop(c, pll)) return false;
+        c->rates[root] = 0;
+        return true;
+    }
+    c->rates[root] = 0;
+    if (vote(c, 0)) return true;
+    c->rates[root] = (uint8_t)rate;
+    return false;
+}
+
+// No clock of a root is on, except for one that is turning off.
+static bool idle(const struct ArtClocks *c, unsigned root, unsigned clock)
+{
+    for (unsigned i = 0; i < ART_CLOCKS; ++i)
+        if (i != clock && clocks[i].root == root && c->clocks[i]) return false;
+    return true;
+}
+
 static bool usable(const struct ArtClocks *c, unsigned clock)
 {
     return clock < ART_CLOCKS && started(c, clocks[clock].block);
@@ -442,9 +565,9 @@ bool art_clock_rate(struct ArtClocks *c, unsigned clock, uint32_t hz, unsigned l
     if (next == now) return true;
     const unsigned source = rates[next].source;
     if (source >= SOURCE_GPU_PLL) {
-        if (!pll_run(c, source - SOURCE_GPU_PLL, hz * ((rates[next].divider + 1u) / 2), level)) return false;
+        if (!pll_run(c, root, next, level)) return false;
         // The selection is the same at all rates of this root.
-        if (!now && !select_rate(&c->io[roots[root].block], root, next)) return false;
+        if ((!now || now & MOVING) && !select_rate(&c->io[roots[root].block], root, next)) return false;
         c->rates[root] = (uint8_t)next;
         return true;
     }
@@ -473,11 +596,17 @@ static bool branch_runs(const struct ArtIo *io, unsigned clock)
     }
 }
 
+bool art_clock_forget(struct ArtClocks *c, unsigned clock)
+{
+    if (!usable(c, clock) || !clocks[clock].root || !idle(c, clocks[clock].root, ART_CLOCKS)) return false;
+    return !c->rates[clocks[clock].root] || rate_drop(c, clocks[clock].root);
+}
+
 bool art_clock_on(struct ArtClocks *c, unsigned clock)
 {
     if (!usable(c, clock) || c->clocks[clock] >= LIMIT) return false;
     if (c->clocks[clock]) return ++c->clocks[clock];
-    if (clocks[clock].root && !c->rates[clocks[clock].root]) return false;
+    if (clocks[clock].root && (!c->rates[clocks[clock].root] || c->rates[clocks[clock].root] & MOVING)) return false;
     const struct ArtIo *io = &c->io[clocks[clock].block];
     const uint32_t at = clocks[clock].vote, bit = 1u << clocks[clock].bit, before = art_get(io, at);
     const unsigned flags = clocks[clock].flags;
@@ -496,22 +625,12 @@ bool art_clock_off(struct ArtClocks *c, unsigned clock)
     if (!usable(c, clock) || !c->clocks[clock]) return false;
     if (c->clocks[clock] > 1 && c->clocks[clock] != HALF) return c->clocks[clock]--;
     const struct ArtIo *io = &c->io[clocks[clock].block];
-    const unsigned flags = clocks[clock].flags, root = clocks[clock].root, rate = c->rates[root];
+    const unsigned flags = clocks[clock].flags, root = clocks[clock].root;
     c->clocks[clock] = HALF;
     if (!(flags & STAYS) && !change(io, clocks[clock].vote, 1u << clocks[clock].bit, 0)) return false;
     if (flags & (VOTED | SILENT)) rest(io, 10);
     else if (!art_reaches(io, clocks[clock].state, CLOCK_OFF, CLOCK_OFF)) return false;
-    bool last = root;
-    for (unsigned i = 0; i < ART_CLOCKS; ++i)
-        if (i != clock && clocks[i].root == root && c->clocks[i]) last = false;
-    if (last) {
-        const unsigned source = rates[rate].source;
-        c->rates[root] = 0;
-        if (source >= SOURCE_GPU_PLL ? !pll_stop(c, source - SOURCE_GPU_PLL) : !vote(c, 0)) {
-            c->rates[root] = (uint8_t)rate;
-            return false;
-        }
-    }
+    if (root && idle(c, root, clock) && !rate_drop(c, root)) return false;
     c->clocks[clock] = 0;
     return true;
 }

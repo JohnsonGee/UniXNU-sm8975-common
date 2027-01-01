@@ -1,4 +1,4 @@
-// Clocks, power domains and resets of the peripherals behind five clock
+// Clocks, power domains and resets of the peripherals behind six clock
 // controllers. Serial engines have their own kit. All rates, sources and
 // voltage levels come from the tables of the kit.
 #pragma once
@@ -14,6 +14,7 @@ enum ArtBlock {
     ART_GPUCC,    // 0x3d90000
     ART_VIDEOCC,  // 0x20f0000
     ART_MCLKCC,   // 0x1760000, camera master clocks
+    ART_CAMCC,    // 0x956d000
     ART_BLOCKS
 };
 
@@ -30,6 +31,13 @@ enum ArtClock {
     ART_VIDEO_CTL_CPU_FREERUN, ART_VIDEO_CTL_DEBUG, ART_VIDEO_CORE, ART_VIDEO_BITSTREAM,
     ART_VIDEO_VPP_GATING, ART_VIDEO_VPP0, ART_VIDEO_VPP1, ART_VIDEO_APV,
     ART_CAMERA_MCLK1, ART_CAMERA_MCLK2, ART_CAMERA_MCLK3, ART_CAMERA_MCLK4,
+    ART_CAMERA_HF_AXI, ART_CAMERA_SF_AXI, ART_CAM_TOP_AHB, ART_CAM_TOP_FAST_AHB, ART_CAMNOC_NRT_AXI,
+    ART_CAMNOC_RT_AXI, ART_CAM_CORE_AHB, ART_CAM_TITAN_MNOC_HF, ART_CAM_TITAN_MNOC_SF,
+    ART_CAM_QDSS_DEBUG_XO, ART_CAM_CSID_CSIPHY_RX, ART_CAM_IFE_LITE_AHB, ART_CAM_IFE_LITE,
+    ART_CAM_IFE_LITE_CPHY_RX, ART_CAM_IFE_LITE_CSID, ART_CAMNOC_RT_IFE_LITE, ART_CAM_CSIPHY0,
+    ART_CAM_CSI0PHYTIMER, ART_CAM_CSIPHY1, ART_CAM_CSI1PHYTIMER, ART_CAM_CSIPHY2,
+    ART_CAM_CSI2PHYTIMER, ART_CAM_CSIPHY3, ART_CAM_CSI3PHYTIMER, ART_CAM_CSIPHY4,
+    ART_CAM_CSI4PHYTIMER, ART_CAM_CSIPHY5, ART_CAM_CSI5PHYTIMER,
     ART_CLOCKS
 };
 
@@ -38,6 +46,7 @@ enum ArtDomain {
     ART_PCIE_DOMAIN, ART_PCIE_PHY_DOMAIN, ART_GPU_CX_DOMAIN, ART_GPU_MXG_DOMAIN,
     ART_VIDEO_CTL_DOMAIN, ART_VIDEO_CORE_DOMAIN, ART_VIDEO_VPP0_DOMAIN, ART_VIDEO_VPP1_DOMAIN,
     ART_VIDEO_APV_DOMAIN, ART_VIDEO_MM_DOMAIN, ART_VIDEO_CX_DOMAIN,
+    ART_CAM_TITAN_TOP_CX_DOMAIN, ART_CAM_TITAN_TOP_DOMAIN,  // on in this order
     ART_DOMAINS
 };
 
@@ -51,7 +60,7 @@ enum ArtReset {
 struct ArtClocks {
     struct ArtIo io[ART_BLOCKS];
     uint8_t ready, clocks[ART_CLOCKS], domains[ART_DOMAINS];
-    uint8_t rates[24];   // by root clock
+    uint8_t rates[36];   // by root clock
     uint32_t added[2];   // source votes that were not already set by the firmware
 };
 
@@ -72,10 +81,17 @@ bool art_domain_on(struct ArtClocks *clocks, unsigned domain);
 bool art_domain_off(struct ArtClocks *clocks, unsigned domain);
 
 // Select one of the listed rates for a clock and all others with the same root.
-// level is the lowest level that is voted for on CX, MX and, for video, MMCX
-// and MXC. A rate that needs more is refused. Clocks with a root cannot be
-// turned on before this. Turning off the last of them forgets the rate.
+// level is the lowest level that is voted for on CX, MX and, for video and
+// camera, MMCX and MXC. A rate that needs more is refused. Clocks with a root
+// cannot be turned on before this. Turning off the last of them forgets the rate.
+// After false the root of a video, GPU or camera clock can be anywhere between
+// two sources and its PLL can run. Ask again or forget the rate.
 bool art_clock_rate(struct ArtClocks *clocks, unsigned clock, uint32_t hz, unsigned level);
+
+// Give up a rate that no clock uses, such as after one of its clocks failed to
+// turn on. Without this its PLL runs on, and the rails must stay. True means that
+// the root has no rate, false that it must be repeated or that a clock is on.
+bool art_clock_forget(struct ArtClocks *clocks, unsigned clock);
 bool art_clock_on(struct ArtClocks *clocks, unsigned clock);
 bool art_clock_off(struct ArtClocks *clocks, unsigned clock);
 
