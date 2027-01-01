@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2027, JohnsonGee
 
-// PMIC GPIO outputs and USB repeaters behind the SPMI arbiter.
+// PMIC GPIOs, temperature sensors and USB repeaters behind the SPMI arbiter.
 #pragma once
 #include "ArtCore/Io.h"
 
@@ -40,6 +40,25 @@ bool art_spmi_open(struct ArtSpmi *spmi, const struct ArtIo *io);
 // that every setting was read back. After a failure the pin may have either
 // level. A command that times out blocks later calls until it finishes.
 bool art_pmic_pin_drive(struct ArtSpmi *spmi, const struct ArtPmicPin *pin, bool high);
+
+// Read the level of a GPIO. False unless the application processor owns it and it is
+// an input.
+bool art_pmic_pin_read(struct ArtSpmi *spmi, uint8_t slave, uint8_t pin, bool *high);
+
+enum ArtAdc { ART_ADC_FAILED, ART_ADC_BUSY, ART_ADC_DONE };
+
+// Measure a 100 kohm thermistor with the generation 4 ADC of the PMIC at address 0. slave
+// is the PMIC that has the sensor and channel its input there, as in the two bytes of the
+// device tree. Repeat the start while it is BUSY, then ask for the result until it is no
+// longer BUSY. That takes about a millisecond. The users of the ADC take turns. After a
+// failure or a result that never comes, start again.
+enum ArtAdc art_adc_start(struct ArtSpmi *spmi, uint8_t slave, uint8_t channel);
+enum ArtAdc art_adc_result(struct ArtSpmi *spmi, uint16_t *code);
+
+// The temperature of a result in 1/1024 degree Celsius, within 0.2 degrees of the vendor
+// driver. Android takes this value for a thousandth, so its limits apply to it as it is.
+// An open or shorted sensor gives one of the two ends, -40 and 128 degrees.
+int art_thermistor(uint16_t code);
 
 // Start the eUSB2 repeater of a PMIC after its rails and before the PHY of the
 // SoC. slave is its address as above. tune holds the registers 0x50 to 0x5b in

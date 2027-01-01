@@ -24,8 +24,16 @@ static void arguments(void)
     static const uint8_t tune[ART_USB_TUNES] = {0};
     require(!art_usb_repeater_on(0, 39, tune, false) && !art_usb_repeater_on(&spmi, 39, 0, false));
     require(!art_usb_repeater_on(&spmi, 64, tune, false));
+    bool high;
+    uint16_t code;
+    require(!art_pmic_pin_read(0, 3, 9, &high) && !art_pmic_pin_read(&spmi, 3, 9, 0));
+    require(!art_pmic_pin_read(&spmi, 64, 9, &high) && !art_pmic_pin_read(&spmi, 3, 0, &high) &&
+            !art_pmic_pin_read(&spmi, 3, 19, &high));
+    require(!art_adc_start(0, 1, 0x44) && !art_adc_start(&spmi, 64, 0x44));
+    require(!art_adc_result(0, &code) && !art_adc_result(&spmi, 0));
     spmi.channels = 0;
-    require(!art_usb_repeater_on(&spmi, 7, tune, false));
+    require(!art_usb_repeater_on(&spmi, 7, tune, false) && !art_pmic_pin_read(&spmi, 3, 9, &high));
+    require(!art_adc_start(&spmi, 1, 0x44) && !art_adc_result(&spmi, &code));
 }
 
 int main(void)
@@ -35,7 +43,7 @@ int main(void)
     char op;
     while (scanf(" %c", &op) == 1) {
         const uint32_t first = number();
-        bool ok;
+        unsigned ok;
         if (op == 'o') {
             const struct ArtIo io = bridge(first);
             ok = art_spmi_open(&spmi, &io);
@@ -51,6 +59,18 @@ int main(void)
             uint8_t tune[ART_USB_TUNES];
             for (unsigned i = 0; i < ART_USB_TUNES; ++i) tune[i] = (uint8_t)number();
             ok = art_usb_repeater_on(&spmi, (uint8_t)first, tune, host);
+        } else if (op == 'i') {
+            bool high = false;
+            ok = art_pmic_pin_read(&spmi, (uint8_t)first, (uint8_t)number(), &high);
+            if (ok) ok += high;
+        } else if (op == 's') {
+            ok = art_adc_start(&spmi, (uint8_t)first, (uint8_t)number());
+        } else if (op == 'a') {
+            uint16_t code = 0;
+            ok = art_adc_result(&spmi, &code);
+            if (ok == ART_ADC_DONE) ok |= (unsigned)code << 4;
+        } else if (op == 't') {
+            ok = (unsigned)art_thermistor((uint16_t)first);
         } else {
             abort();
         }
