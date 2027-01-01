@@ -77,7 +77,7 @@ bool art_ufs_save(struct ArtUfs *ufs);
 // True means that the PHY reports ready. A host that is still on is refused.
 bool art_ufs_phy_start(struct ArtUfs *ufs);
 
-// Enable the host, start the link and install the list. Up to three attempts are
+// Enable the host, start the link and install the list. Up to four attempts are
 // made, each with a fresh start of host and PHY. A device that ignores all of
 // them needs its reset, which belongs to the board.
 bool art_ufs_link(struct ArtUfs *ufs, uint64_t requests, struct ArtUfsLink *link);

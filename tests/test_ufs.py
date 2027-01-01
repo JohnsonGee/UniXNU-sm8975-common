@@ -626,17 +626,17 @@ class UfsTest(Bridge):
         self.assertEqual(self.link()[0], 1)
 
     def test_attempts(self):
-        """Two more attempts inside the kit, then the board has to reset the device."""
+        """Three more attempts inside the kit, then the board has to reset the device."""
         for trouble in ("refused", "absent", "lane"):
-            for count in range(4):
+            for count in range(5):
                 device = self.fresh(count)
                 self.calibrated(device)
                 device.startups = [trouble]*count + ["spare"]
                 starts = device.writes.count(START)
-                self.assertEqual(self.link()[0], count < 3)
-                self.assertEqual(device.startups, ["spare"]*(count == 3))
-                self.assertEqual(device.writes.count(START) - starts, min(count, 2))
-                if count < 3:
+                self.assertEqual(self.link()[0], count < 4)
+                self.assertEqual(device.startups, ["spare"]*(count == 4))
+                self.assertEqual(device.writes.count(START) - starts, min(count, 3))
+                if count < 4:
                     self.runs(device)
                 else:
                     self.assertEqual(device.h[HCE], 0)
@@ -649,8 +649,8 @@ class UfsTest(Bridge):
             self.calibrated(device)
             starts, began = device.writes.count(START), device.now
             self.assertEqual(self.link()[0], ok)
-            self.assertEqual(device.writes.count(START) - starts, 0 if ok else 2)
-            self.assertLess(device.now - began, 320_000)
+            self.assertEqual(device.writes.count(START) - starts, 0 if ok else 3)
+            self.assertLess(device.now - began, 430_000)
             if not ok:
                 self.recover(device)
 

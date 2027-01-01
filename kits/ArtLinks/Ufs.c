@@ -33,7 +33,7 @@ enum {
     UNIPRO_CLOCK = 0xd002, UNIPRO_CYCLES = 0xfff << 16, FORTY_NS = 0x9007, FORTY_NS_CYCLES = 0x3f
 };
 enum { CLOSED, OPEN, SAVED, PHY_RUNS, LINKED, ENDED };  // ended needs stop or save
-enum { ATTEMPTS = 3, LANES = 2, LAST_GEAR = 6, MAJOR = 7, AXI_MHZ = 450, UNIPRO_MHZ = 403, SLEEP_MS = 100 };
+enum { STARTS = 4, ASKS = 3, LANES = 2, LAST_GEAR = 6, MAJOR = 7, AXI_MHZ = 450, UNIPRO_MHZ = 403, SLEEP_MS = 100 };
 
 // The vendor sets both lanes through the registers of lane 0. The last entry ends that for two lanes.
 struct Setting { uint16_t offset; uint8_t value; };
@@ -110,7 +110,7 @@ static bool get_peer(const struct ArtIo *host, uint32_t attribute, uint32_t *val
     do {
         *value = 0;
         if (command(host, PEER_GET, attribute, value)) return true;
-    } while (++tries < ATTEMPTS && is(host, STATUS, COMMANDS_READY, COMMANDS_READY));
+    } while (++tries < ASKS && is(host, STATUS, COMMANDS_READY, COMMANDS_READY));
     return false;
 }
 
@@ -325,7 +325,7 @@ bool art_ufs_link(struct ArtUfs *u, uint64_t requests, struct ArtUfsLink *link)
     u->state = ENDED;
     if (!identify(u, link)) return false;
     for (unsigned tries = 1; !connect(u, &link->lanes); ++tries)
-        if (!host_off(&u->host) || tries == ATTEMPTS || !calibrate(u)) return false;
+        if (!host_off(&u->host) || tries == STARTS || !calibrate(u)) return false;
     if (!install(&u->host, requests)) return false;
     link->gear = link->rate = 0;
     u->state = LINKED;
