@@ -1,0 +1,32 @@
+# UniXNU · SM8975 common drivers
+
+[中文](README.md)
+
+Bare-metal drivers for the Snapdragon 8 Elite Extreme Gen 6 (SM8975, code name Art), for ports of XNU to devices with this chip. They turn on supplies, clocks and buses, start the controllers and talk to the other processors of the SoC.
+
+**So far everything was tested on simulated hardware only. Nothing has run on a device yet.**
+
+| Directory | Content |
+| --- | --- |
+| [`kits/ArtCore`](docs/kits/core.md) | Pins, calls into the secure world, signed firmware images |
+| [`kits/ArtPower`](docs/kits/power.md) | Votes for supplies and bandwidth, clocks, power domains, resets, PMIC pins and temperatures |
+| [`kits/ArtLinks`](docs/kits/links.md) | I²C, UFS, USB and PCIe with their PHYs |
+| [`kits/ArtRemote`](docs/kits/remote.md) | Shared memory, signals between processors, GLINK channels, start and stop of the ADSP |
+| [`kits/ArtGpu`](docs/kits/gpu.md) | Power processor, setup and command submission of Adreno 850 v2 |
+| [`kits/ArtCamera`](docs/kits/camera.md) | CSI PHYs, RAW capture, test pattern |
+
+Display, audio routing, video and the modem protocols are missing, see the [roadmap](docs/roadmap.md).
+
+- The kits know no phone. Pins, voltage limits and addresses come from the device repository.
+- They are plain C11 without allocation and without any dependency, not even on `memset`.
+- Every step is confirmed by the hardware. After an unknown result the block stays untouched until a stop is confirmed.
+
+Pin a commit in the `feeds.toml` of a device, add `kits/` to the include path and write `#include "ArtPower/Clock.h"`. [UniXNU-madrid](https://github.com/JohnsonGee/UniXNU-madrid) (Xiaomi 18 Pro Max) is an example. [Architecture](docs/architecture.md) explains the rules.
+
+Run `python3 tools/check.py` for all checks. It needs Python 3.11, clang, LLVM and dtc.
+
+## License
+
+[MPL-2.0](LICENSE), copyright JohnsonGee. Use it freely, also commercially. Changed files have to be published under the same license when they are distributed, with the copyright notice kept.
+
+Register facts come from public kernel sources and from comparisons with the vendor firmware. No code of either was copied, and no firmware is included. This project is not affiliated with Qualcomm, Xiaomi or Apple.

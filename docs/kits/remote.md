@@ -1,0 +1,48 @@
+# ArtRemote
+
+The other processors of the SoC. It is built on ArtCore.
+
+| File | Content |
+| --- | --- |
+| `Smem.c` | shared memory |
+| `Ipcc.c` | signals |
+| `Aoss.c` | texts to the always-on processor |
+| `Smp2p.c` | single bits |
+| `Pipe.c` | records in shared memory |
+| `Glink.c` | named channels |
+| `Adsp.c` | start and stop of the ADSP |
+
+## Shared memory and signals
+
+`kits/ArtRemote` connects the kernel with the other processors of the SoC. It builds on `Io.h` and the secure world calls of `kits/ArtCore`.
+
+- `Smem.c` finds and adds items in the 4 MiB at `0x82700000` that all processors share. The boot firmware has to leave layout version 12 there. Other processors write to this memory, so a partition and every item header on the way are checked at each use. Adding an item takes hardware lock 3, and the word that makes the item visible is written last.
+- `Ipcc.c` sends and takes signals through the interrupt controller at `0x1106000`. Its own interrupt is extended SPI `0x136`. A kernel without support for that range has to poll.
+- `Aoss.c` sends short texts to the always-on processor through the mailbox at `0xc300000`. The answer only tells that a text was read.
+- `Smp2p.c` exchanges single bits, such as ready, stop and fatal error, with one processor. `art_smp2p_poll` reads them from memory and needs no interrupt. After a restart of the other side all of its bits count as new if it speaks version 2. With version 1 it has to clear them, so poll often enough to see that.
+
+The layouts, item numbers and the order of all writes match the `smem`, `qcom_hwspinlock`, `qcom-ipcc`, `qcom_aoss` and `smp2p` modules of Madrid `OS4.0.37.0.XEOCNXM`. Only simulated processors were used.
+
+## ADSP
+
+`kits/ArtRemote/Adsp.c` starts, watches and stops the processor for audio and sensors. The kernel supplies the firmware, the supply votes and the copy of each segment into reserved memory.
+
+- `art_adsp_start` announces the start to the always-on processor, takes the votes, loads and starts the device tree of the ADSP as PAS number 36 and then the code as number 1. It waits up to 5 seconds for the ready bit. After a failure it takes every step back.
+- `art_adsp_poll` takes the votes back once the firmware has its own, and notices a crash. `art_adsp_reason` reads the text that the firmware leaves then. The watchdog interrupt of a hanging ADSP is not covered.
+- `art_adsp_stop` asks for a stop, waits up to 5 seconds and shuts both parts down. Its memory and votes stay as they are until the secure world has confirmed that. A lock that the ADSP still holds is opened.
+- The ADSP is told that the main processor is awake, as the `smp2p_sleepstate` module does.
+
+The order and the limits match the `qcom_q6v5_pas` and `qcom_q6v5` modules of the same release. All votes are taken together before the first load. The vendor module takes the rails only after the device tree was loaded. The QMI request to stop and crash dumps are not covered. No ADSP was started.
+
+## Channels
+
+Messages to and from another processor use GLINK version 1, two rings in shared memory with named channels inside.
+
+- `Pipe.c` moves records. It claims items 478 and 479 and finds the ring of the other side as item 480 once that exists. A cursor outside its ring disables the pipe until it is opened again. The head moves after the data, and a signal follows.
+- `Glink.c` answers the handshake, opens the channels that the kernel lists and lends receive buffers for them. It answers requests for channels that nobody listed, as the vendor driver does, but never opens them itself.
+- Messages, buffers of the other side and finished transmissions are left to the owner of the channel. `art_glink_next` stops at each of these records, and the owner drops it with `art_pipe_skip`.
+- An answer needs room in the ring. Without it the request stays where it is until the next call, so nothing is lost. The other side always gets a refusal when it asks for more buffers than the kernel listed.
+
+Open a link before `art_adsp_start` and call `art_glink_start` after it. A processor that the boot firmware has started needs `running` instead, which keeps what it has written already. None of the functions may run at the same time on one link.
+
+The items, commands and the order of all writes match the `qcom_glink_smem` and `qcom_glink` modules of the same release. Only channels that the other side opens first are supported. Packets inside a channel, such as QRTR, are not covered. Only a simulated processor was used.

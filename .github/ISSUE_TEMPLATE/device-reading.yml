@@ -1,0 +1,25 @@
+name: 真机读数 / Device reading
+description: 提交在手机上读到的值 / Report values read on a phone
+labels: [device]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: 机型和系统版本 / Device and release
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: 读取方法 / Method
+      description: 命令或工具，只接受只读方法 / Command or tool, read-only methods only
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: 原始输出 / Raw output
+      description: 去掉序列号等个人信息 / Remove serial numbers and other personal data
+      render: text
+    validations:
+      required: true
