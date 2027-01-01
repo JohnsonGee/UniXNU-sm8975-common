@@ -1,6 +1,9 @@
-# UniXNU · SM8975 公共驱动
+# 骁龙 SM8975 裸机驱动库
 
-[English](README.en.md)
+[![Check](https://github.com/JohnsonGee/UniXNU-sm8975-common/actions/workflows/check.yml/badge.svg)](https://github.com/JohnsonGee/UniXNU-sm8975-common/actions/workflows/check.yml)
+[![MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
+
+中文 | [English](README.en.md)
 
 Snapdragon 8 Elite Extreme Gen 6（SM8975，代号 Art）的裸机驱动库，给在这颗芯片上移植 XNU 的设备使用。它负责打开供电、时钟和总线，启动各个控制器，并和芯片里的其他处理器通信。
 

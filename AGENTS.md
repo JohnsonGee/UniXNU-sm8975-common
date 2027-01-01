@@ -1,29 +1,37 @@
-# Guide for agents and maintainers
+# Working on the SM8975 kits
 
-This repository holds the drivers that every SM8975 board shares. Board facts belong to the device
-repository, generic ARM and OS code to [UniXNU](https://github.com/UniXNU/UniXNU).
+For coding agents and for people who change code here. A kit drives one part of the chip and knows nothing about the
+phone around it. [docs/architecture.md](docs/architecture.md) has the contract that all kits share.
 
-## Read first
+## Find your way
 
-| Task | Read |
-| --- | --- |
-| Any change | [docs/architecture.md](docs/architecture.md), [CONTRIBUTING.md](CONTRIBUTING.md) |
-| A kit | its page in [docs/kits](docs/kits) and its header, which states the order of the calls |
-| A test | [docs/testing.md](docs/testing.md) |
-| What to do next | [docs/roadmap.md](docs/roadmap.md) |
+```text
+kits/Art*/           code, with the order of the calls in each header
+docs/kits/           sources of the register data and what is still unknown
+tests/               models of the hardware, see docs/testing.md
+dts/, soc.toml       what UniXNU reads about the chip
+docs/roadmap.md      open tasks
+```
 
-## Rules
+Pins, rails, voltages, panels and memory of a phone belong to its device repository, such as
+[UniXNU-madrid](https://github.com/JohnsonGee/UniXNU-madrid).
 
-1. A kit includes only the kits that it is built on. `tools/check.py` has the list and refuses others.
-2. No pin, rail, voltage, panel or memory address of a phone in `kits/`.
-3. No allocation, no globals, no library calls. State lives in a struct of the caller.
-4. Return failures. Do not retry what may have taken effect, and never report success that the hardware
-   did not confirm.
-5. Each register value needs a source: a public document, public kernel source or a comparison with the
-   vendor module. Name it in the kit page. Copy no GPL code and no vendor code.
-6. Every change of behavior comes with a test that fails without it.
-7. Keep simulated and real results apart. Nothing is verified on a device until somebody did it and the
-   release, the command and the log are written down.
-8. Commit no firmware, no device dump and no decompiled vendor code.
+## How to change things
+
+**A register value.** Name its source in the page of the kit: a public document, public kernel source, or a comparison
+with the vendor module. Take the fact, never the code.
+
+**A sequence.** Change the model in `tests/` first, so that the old code fails. Then change the kit.
+
+**A new kit.** Add it to `BUILT_ON` in `tools/check.py` with the kits that it may include. Keep its state in a struct of
+the caller. It may not allocate, keep globals or call a library.
+
+**A failure.** Return it. Do not repeat a step that may have taken effect, and do not report success that the hardware
+did not confirm.
+
+## Hard limits
+
+- No firmware, vendor module, decompiled code or phone dump in a commit.
+- No claim about a real device without its model, release, command and log.
 
 Run `python3 tools/check.py` before every commit.

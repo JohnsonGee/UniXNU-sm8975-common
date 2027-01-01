@@ -1,8 +1,11 @@
-# UniXNU · SM8975 common drivers
+# Bare-metal drivers for the Snapdragon SM8975
 
-[中文](README.md)
+[![Check](https://github.com/JohnsonGee/UniXNU-sm8975-common/actions/workflows/check.yml/badge.svg)](https://github.com/JohnsonGee/UniXNU-sm8975-common/actions/workflows/check.yml)
+[![MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
 
-Bare-metal drivers for the Snapdragon 8 Elite Extreme Gen 6 (SM8975, code name Art), for ports of XNU to devices with this chip. They turn on supplies, clocks and buses, start the controllers and talk to the other processors of the SoC.
+[中文](README.md) | English
+
+For the Snapdragon 8 Elite Extreme Gen 6 (SM8975, code name Art) and ports of XNU to devices with this chip. They turn on supplies, clocks and buses, start the controllers and talk to the other processors of the SoC.
 
 **So far everything was tested on simulated hardware only. Nothing has run on a device yet.**
 
