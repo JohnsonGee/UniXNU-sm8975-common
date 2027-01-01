@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
 """Compare the bandwidth votes with an independent model of the interconnect."""
 import random
 import re

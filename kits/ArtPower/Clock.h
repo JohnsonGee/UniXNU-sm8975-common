@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // Clocks, power domains and resets of the peripherals behind five clock
 // controllers. Serial engines have their own kit. All rates, sources and
 // voltage levels come from the tables of the kit.

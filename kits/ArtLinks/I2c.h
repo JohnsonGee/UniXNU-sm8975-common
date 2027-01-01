@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // Polled 400 kHz transfers of a serial engine that runs the I2C firmware.
 #pragma once
 #include "ArtCore/Io.h"

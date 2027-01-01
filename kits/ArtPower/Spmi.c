@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 #include "ArtPower/Spmi.h"
 
 // Arbiter version 8. Each channel serves one peripheral of one slave. Reads go

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // Pin multiplexing, levels and edge interrupts of the TLMM.
 #pragma once
 #include "ArtCore/Io.h"

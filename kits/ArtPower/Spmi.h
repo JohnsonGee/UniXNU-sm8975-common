@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // PMIC GPIO outputs and USB repeaters behind the SPMI arbiter.
 #pragma once
 #include "ArtCore/Io.h"

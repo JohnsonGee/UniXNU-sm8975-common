@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
 """Run the I2C kit against a simulated serial engine with devices on its bus."""
 import random
 import unittest

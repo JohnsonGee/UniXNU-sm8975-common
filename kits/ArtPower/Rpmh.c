@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 #include "ArtPower/Rpmh.h"
 
 // Header: version, magic, eight 16-byte slave records, checksum, reserved.

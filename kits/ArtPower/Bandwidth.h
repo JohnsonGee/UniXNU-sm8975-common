@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // Bandwidth votes for the interconnect paths that Madrid uses.
 // Several paths share each voted resource, so one owner sends all of them.
 #pragma once
