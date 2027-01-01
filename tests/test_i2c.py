@@ -24,6 +24,7 @@ STALE = 0x5a5a5a00
 
 class Device:
     """A register file. The first byte written selects the register."""
+
     def __init__(self):
         self.registers = bytearray(range(256))
         self.pointer = 0

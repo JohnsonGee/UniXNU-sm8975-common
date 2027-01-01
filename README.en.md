@@ -15,6 +15,8 @@ Bare-metal drivers for the Snapdragon 8 Elite Extreme Gen 6 (SM8975, code name A
 | [`kits/ArtGpu`](docs/kits/gpu.md) | Power processor, setup and command submission of Adreno 850 v2 |
 | [`kits/ArtCamera`](docs/kits/camera.md) | CSI PHYs, RAW capture, test pattern |
 
+`dts/`, `soc.toml` and `configs/` describe the processors, interrupts and timer for UniXNU.
+
 Display, audio routing, video and the modem protocols are missing, see the [roadmap](docs/roadmap.md).
 
 - The kits know no phone. Pins, voltage limits and addresses come from the device repository.

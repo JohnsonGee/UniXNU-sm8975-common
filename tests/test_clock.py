@@ -233,6 +233,7 @@ def block_of(address):
 
 class Board:
     """Controllers with real dependencies between sources, roots, domains and branches."""
+
     def __init__(self, seed=0):
         self.store = {}
         self.pending = []      # (reads left, action)
@@ -304,6 +305,7 @@ class Board:
             raise Violation(f"{block} has no register clock")
 
     # State of the clock tree
+
     def source(self, name):
         """Rate of a source, zero while it is off."""
         if name == "XO":
@@ -339,6 +341,7 @@ class Board:
         return any(self.get(vote) >> bit & 1 for vote, bit in USERS[root])
 
     # Registers
+
     def read(self, address):
         self.reads += 1
         self.accesses += 1
@@ -1380,6 +1383,7 @@ class Clock(Bridge):
                 self.assertAlmostEqual(device.root(root), hz, delta=600)
 
     # Camera
+
     def begin(self, block):
         return self.call("s", self.blocks[block])[0]
 

@@ -42,6 +42,11 @@ def source_rules():
                 wrong.append(f"{name}: no license notice")
         if path.suffix in (".mbn", ".mdt", ".elf", ".img", ".ko", ".dtb", ".fw", ".bin") or path.stat().st_size > 400000:
             wrong.append(f"{name}: firmware and generated files stay outside")
+        # Links between the pages and into the code
+        if path.suffix == ".md":
+            for target in re.findall(r"\]\((?!https?://|#)([^)#\s]+)", path.read_text("utf8")):
+                if not path.parent.joinpath(target).exists():
+                    wrong.append(f"{name}: there is no {target}")
     for path in sorted((ROOT / "kits").glob("*/*.[ch]")):
         kit, text = path.parent.name, path.read_text("utf8")
         where = path.relative_to(ROOT).as_posix()

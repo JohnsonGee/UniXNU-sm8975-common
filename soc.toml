@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
+schema_version = 2
+
+[soc]
+name = "SM8975"
+
+# Drives the interrupt controller and the timer that dts/sm8975.dtsi describes.
+[components]
+include = ["ArmCpu"]

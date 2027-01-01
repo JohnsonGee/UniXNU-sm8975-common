@@ -42,6 +42,7 @@ CLOCKS = {0xd002: 0xbe6c_8201, 0x9007: 0xabcd_00ae}   # every bit of the cycles 
 
 class Ufs:
     """The storage of a board whose firmware left the link asleep."""
+
     def __init__(self, seed=0):
         self.random = random.Random(seed)
         self.now = self.accesses = self.pauses = 0
@@ -85,6 +86,7 @@ class Ufs:
         self.speed = 5, 2, 2    # gear, rate and lanes
 
     # What the board does
+
     def reset(self):
         """Both the host and the storage device."""
         self.pending = []
@@ -113,6 +115,7 @@ class Ufs:
         return self.h[HCE] and (self.h[UTRLDBR] or self.h[UTMRLDBR])
 
     # Time
+
     def later(self, name, action):
         if name in self.never:
             return
@@ -141,6 +144,7 @@ class Ufs:
         return self.dead
 
     # Registers
+
     def read(self, offset):
         self.last = offset, self.last[1] + 1 if offset == self.last[0] else 1
         if self.last[1] > self.patience:

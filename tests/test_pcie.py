@@ -133,6 +133,7 @@ class Hardware:
         return all(self.store[base + at] & mask == value & mask for at, (mask, value) in registers.items())
 
     # State
+
     def phy_ready(self):
         return self.started is not None and self.pipe and self.time - self.started >= self.phy_us
 

@@ -52,6 +52,7 @@ READABLE = {STATE, RESET, RESULT, QUEUES_STATUS, HOST, KEPT, POWER, AWAKE, PROCE
 
 # Firmware files
 
+
 def record(address, kind, value, data=b"", length=None):
     return struct.pack("<4I", address, len(data) if length is None else length, kind, value) + data
 
@@ -141,6 +142,7 @@ def listing(rails=RAILS, ports=PORTS, pad=8):
 
 def tables(rails=RAILS, ports=PORTS, points=POINTS, clocks=CLOCKS, rates=RATES):
     """Both payloads as the vendor driver computes them, or None for a request that no level satisfies."""
+
     def first(name, level):
         return next((i for i, v in enumerate(rails[name]) if v >= level), None)
 

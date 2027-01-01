@@ -22,6 +22,9 @@ be able to stop or to start again.
 `tests/test_objects.py` builds all kits for arm64e as the kernel does. They must not need any symbol from outside,
 define no name twice and export only names with `art_`.
 
+`tests/test_platform.py` compiles `dts/sm8975.dtsi` and converts it with UniXNU, which has to be in `../UniXNU` or in
+`UNIXNU_DIR`. Without it this test is skipped.
+
 ## What they do not show
 
 The models were written from the same facts as the kits. They find mistakes in the logic. They cannot show that a fact

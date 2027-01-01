@@ -17,6 +17,8 @@ Snapdragon 8 Elite Extreme Gen 6（SM8975，代号 Art）的裸机驱动库，�
 | [`kits/ArtGpu`](docs/kits/gpu.md) | Adreno 850 v2 的电源处理器、初始化和命令提交 | 不含 Metal 前端 |
 | [`kits/ArtCamera`](docs/kits/camera.md) | CSI PHY、RAW 图像接收、测试图案 | 不含图像处理 |
 
+`dts/`、`soc.toml` 和 `configs/` 是 UniXNU 读取的芯片描述，包括处理器、中断控制器和计时器。
+
 屏幕、音频 DSP 路由、视频编解码和基带协议还没有做，顺序见[路线图](docs/roadmap.md)。
 
 ## 设计

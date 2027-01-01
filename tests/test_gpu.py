@@ -393,6 +393,7 @@ class Commands(Bridge):
             self.finish()
             self.assertEqual(self.call("i")[0], 1)
         self.assertGreater(min(exact, wraps), 5)
+
     def test_full(self):
         """Sixteen small submissions or two large ones can wait. That is no failure."""
         for size, count in ((1, 16), (1000, 2)):

@@ -157,6 +157,7 @@ class GlinkTest(RemoteBridge):
         self.assertEqual([end.cursor(i) for i in range(4)], [48, 0, 0, 8])
         end.cursor(0, 0)
         self.assertEqual((self.next()[0], end.take()), (NOTHING, [(VERSION_SEEN, 1, 1, b"")]))
+
     def test_other_items(self):
         for item, size in ((CURSORS, 40), (OUT, OUT_BYTES - 8)):
             device = self.start(Wide())

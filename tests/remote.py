@@ -287,6 +287,7 @@ class Device(Memory):
         block, offset = self.block(offset)
         block.write(offset, value)
 
+
 class Peer:
     """The other end of the shared bits, as the firmware of a processor does it."""
     names = ("rdbg", "slave-kernel", "sleepstate_see")
