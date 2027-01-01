@@ -24,7 +24,8 @@ class Bridge(unittest.TestCase):
         cls.exe = Path(folder.name) / "kit"
         subprocess.run(["clang", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fno-omit-frame-pointer",
                         "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{KIT}",
-                        KIT / cls.source, ROOT / "tests" / cls.harness, "-o", cls.exe], check=True)
+                        *(KIT / name for name in cls.source.split()), ROOT / "tests" / cls.harness, "-o", cls.exe],
+                       check=True)
 
     def start(self, device):
         self.device = device

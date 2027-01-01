@@ -27,6 +27,8 @@ struct ArtResource {
     uint32_t address;
     uint8_t kind, level_count;
     uint16_t levels[ART_ARC_LEVELS];  // ARC only, strictly ascending
+    uint32_t unit;                       // BCM only, both zero if not listed
+    uint16_t width;
 };
 
 // db is a stable private copy of the AOP region. Names have at most eight
@@ -60,6 +62,8 @@ unsigned art_vrm_on(const struct ArtResource *resource, const struct ArtRail *ra
                        uint32_t microvolts, enum ArtMode mode,
                        struct ArtCommand out[ART_VRM_COMMANDS]);
 unsigned art_vrm_off(const struct ArtResource *resource, struct ArtCommand *out);
+// Turn on a clock buffer, which has neither voltage nor mode.
+unsigned art_buffer_on(const struct ArtResource *resource, struct ArtCommand *out);
 
 // Vote for the lowest listed level that satisfies the request. A request above
 // the highest listed level fails instead of settling for less. Level 0 drops

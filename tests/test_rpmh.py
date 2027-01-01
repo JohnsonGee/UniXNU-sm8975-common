@@ -76,7 +76,9 @@ def find(db, name):
             listed.pop()
         if any(b <= a for a, b in zip(listed, listed[1:])):
             return str(CORRUPT)
-    return " ".join([str(OK), f"{address:x}", str(kind), str(len(listed)), *map(str, listed)])
+    scale = struct.unpack_from("<IH", db, at) if kind == BCM and length >= 6 else (0, 0)
+    return " ".join([str(OK), f"{address:x}", str(kind), str(len(listed)),
+                     *map(str, listed or (scale if kind == BCM else ()))])
 
 
 def vrm_on(address, kind, low, high, regulator, uv, mode):
@@ -145,14 +147,16 @@ class Rpmh(unittest.TestCase):
 
     def test_lookup(self):
         full = tuple(range(0, 320, 10))
-        db = database([(ARC, [("cx.lvl", 0x30010, levels(0, 16, 48, 64, pad=24)), ("full.lvl", 0x30020, levels(*full))]),
+        db = database([(ARC, [("cx.lvl", 0x30010, levels(0, 16, 48, 64, pad=24)),
+                              ("full.lvl", 0x30020, levels(*full))]),
                        (VRM, [("L10B_E0", 0x40a00, b""), ("vrm.wcal", 0x40b00, b"\1")]),
-                       (BCM, [("SH0", 0x50004, bytes(8))])])
+                       (BCM, [("SH0", 0x50004, struct.pack("<IH2B", 300000, 16, 1, 0)), ("SN0", 0x50008, bytes(5))])])
         self.expect(db, "cx.lvl", "0 30010 3 4 0 16 48 64")
         self.expect(db, "full.lvl", "0 30020 3 32 " + " ".join(map(str, full)))
         self.expect(db, "L10B_E0", "0 40a00 4 0")
         self.expect(db, "vrm.wcal", "0 40b00 4 0")
-        self.expect(db, "SH0", "0 50004 5 0")
+        self.expect(db, "SH0", "0 50004 5 0 300000 16")
+        self.expect(db, "SN0", "0 50008 5 0 0 0")
         for name in ("L10B_E", "L10B_E00", "l10b_e0", "x"):
             self.expect(db, name, str(MISSING))
         for name in ("", "vrm.wcal1", "a" * 40):
@@ -182,7 +186,7 @@ class Rpmh(unittest.TestCase):
         base = database([(ARC, [("cx.lvl", 0x30010, levels(0, 16, 48, 64, 128, pad=6)),
                                 ("mx.lvl", 0x30000, levels(16, 48))]),
                          (VRM, [("L10B_E0", 0x40a00, b""), ("S4C_E0", 0x40b10, b"\1\2")]),
-                         (BCM, [("SH0", 0x50004, bytes(8))])], tail=bytes(40))
+                         (BCM, [("SH0", 0x50004, bytes(range(8)))])], tail=bytes(40))
         cases = []
         for _ in range(20000):
             db = bytearray(base)
@@ -206,6 +210,8 @@ class Rpmh(unittest.TestCase):
             (resource(b"v", 0x40a00, VRM, [], 1800000, 1800000, LDO7, 1800000, AUTO), "3 40a00:708 40a08:5 40a04:1"),
             (resource(b"v", 0x40a00, VRM, [], 1800000, 3300000, PLAIN, 2800000, NONE), "2 40a00:af0 40a04:1"),
             (resource(b"o", 0x40a00, VRM, []), "1 40a04:0"),
+            (resource(b"c", 0x40a00, VRM, []), "1 40a04:1"),
+            (resource(b"c", 0x30a00, ARC, []), "0"),
             (resource(b"o", 0x30a00, ARC, []), "0"),
             (resource(b"o", 0x40a04, VRM, []), "0"),
         ])
@@ -255,13 +261,18 @@ class Rpmh(unittest.TestCase):
     def test_kernel_object(self):
         sources = sorted(KIT.glob("*.c"))
         self.assertGreater(len(sources), 1)
+        defined, undefined = set(), {}
         for source in sources:
             target = self.out / f"{source.stem}.o"
             subprocess.run(["clang", "-target", "arm64e-apple-ios27.0", "-Oz", "-mkernel", "-ffreestanding",
                             "-mgeneral-regs-only", "-fno-common", "-Wall", "-Wextra", "-Werror", "-c", source,
                             "-o", target], check=True)
-            undefined = subprocess.run(["llvm-nm", "-u", target], capture_output=True, text=True, check=True)
-            self.assertEqual(undefined.stdout.strip(), "", source.name)
+            listing = subprocess.run(["llvm-nm", "-g", target], capture_output=True, text=True, check=True).stdout
+            symbols = [line.split()[-2:] for line in listing.splitlines()]
+            defined |= {name for kind, name in symbols if kind != "U"}
+            undefined[source.name] = {name for kind, name in symbols if kind == "U"}
+        # The kit depends on nothing but itself, not even on memset.
+        self.assertEqual({name: rest for name, found in undefined.items() if (rest := found - defined)}, {})
 
 
 if __name__ == "__main__":

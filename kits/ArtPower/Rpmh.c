@@ -77,6 +77,9 @@ enum ArtDbStatus art_cmd_db_find(const uint8_t *db, size_t bytes, const char *na
     out->level_count = (uint8_t)levels;
     for (unsigned i = 0; i < ART_ARC_LEVELS; ++i)
         out->levels[i] = i < levels ? (uint16_t)get16(db + at + 2*i) : 0;
+    const bool scaled = kind == ART_BCM && length >= 6;
+    out->unit = scaled ? get32(db + at) : 0;
+    out->width = scaled ? (uint16_t)get16(db + at + 4) : 0;
     return ART_DB_OK;
 }
 
@@ -123,6 +126,13 @@ unsigned art_vrm_off(const struct ArtResource *r, struct ArtCommand *out)
     if (!usable(r, ART_VRM) || !out) return 0;
     out->address = r->address + VRM_ENABLE;
     out->value = 0;
+    return 1;
+}
+
+unsigned art_buffer_on(const struct ArtResource *r, struct ArtCommand *out)
+{
+    if (!art_vrm_off(r, out)) return 0;
+    out->value = 1;
     return 1;
 }
 

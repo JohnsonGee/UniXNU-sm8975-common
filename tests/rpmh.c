@@ -42,6 +42,8 @@ int main(void)
                 for (unsigned i = 0; i < ART_ARC_LEVELS; ++i)
                     if (i < r.level_count) printf(" %u", r.levels[i]);
                     else if (r.levels[i]) abort();
+                if (r.kind == ART_BCM) printf(" %u %u", r.unit, r.width);
+                else if (r.unit || r.width) abort();
             }
             putchar('\n');
             free(db);
@@ -62,6 +64,8 @@ int main(void)
             commands(art_vrm_on(&r, &rail, uv, (enum ArtMode)mode, out), out);
         } else if (op == 'o') {
             commands(art_vrm_off(&r, out), out);
+        } else if (op == 'c') {
+            commands(art_buffer_on(&r, out), out);
         } else if (op == 'a') {
             const uint32_t low = word(), high = word(), level = word();
             commands(art_arc_vote(&r, low, high, level, out), out);
@@ -81,7 +85,8 @@ int main(void)
         art_cmd_db_find(db, 1, "a", 0) != ART_DB_ARGUMENT ||
         art_vrm_on(0, &rail, 1000, ART_MODE_NONE, &out) ||
         art_vrm_on(&r, 0, 1000, ART_MODE_NONE, &out) || art_vrm_on(&r, &rail, 1000, ART_MODE_NONE, 0) ||
-        art_bcm_vote(0, 1, 1, &out) || art_bcm_vote(&r, 1, 1, 0) || art_vrm_off(0, &out) || art_vrm_off(&r, 0) ||
+        art_bcm_vote(0, 1, 1, &out) || art_bcm_vote(&r, 1, 1, 0) ||
+        art_vrm_off(0, &out) || art_vrm_off(&r, 0) || art_buffer_on(0, &out) || art_buffer_on(&r, 0) ||
         art_arc_vote(0, 0, 0, 0, &out) || art_arc_vote(&r, 0, 0, 0, 0)) abort();
     return ferror(stdout) || fflush(stdout);
 }

@@ -40,7 +40,7 @@ static struct ArtIo bridge(uint32_t polls)
 }
 
 // One missing callback or limit at a time.
-static struct ArtIo incomplete(unsigned i)
+__attribute__((unused)) static struct ArtIo incomplete(unsigned i)
 {
     struct ArtIo io = bridge(1);
     if (i == 0) io.read32 = 0;
