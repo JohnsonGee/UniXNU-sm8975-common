@@ -58,6 +58,15 @@ static inline bool art_set(const struct ArtIo *io, uint32_t offset, uint32_t val
     return art_reaches(io, offset, UINT32_MAX, value);
 }
 
+// Change some bits and check them. An unclocked block is never written.
+static inline bool art_change(const struct ArtIo *io, uint32_t offset, uint32_t mask, uint32_t value)
+{
+    const uint32_t now = art_get(io, offset);
+    if (now == UINT32_MAX) return false;
+    art_put(io, offset, (now & ~mask) | value);
+    return art_reaches(io, offset, mask, value);
+}
+
 #ifdef __cplusplus
 }
 #endif

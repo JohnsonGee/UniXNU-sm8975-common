@@ -20,6 +20,12 @@ enum {
     MODE_OUTPUT = 1, PULL_NONE = 5, LEVEL_HIGH = 1 << 7, ENABLED = 1 << 7
 };
 
+// Registers of an eUSB2 repeater.
+enum {
+    REPEATER = 0xfd, STATE = 0x08, RUNNING = 1 << 7, TUNE = 0x50,
+    CLOCK_FORCED = 0xe8, CLOCK_VALUE = 0xed, CLOCK_ON = 1 << 6
+};
+
 // Zero means that the last command is still running.
 static uint32_t finish(const struct ArtSpmi *s)
 {
@@ -109,4 +115,22 @@ bool art_pmic_pin_drive(struct ArtSpmi *s, const struct ArtPmicPin *p, bool high
     return store(s, channel, SUPPLY, p->supply) && store(s, channel, BUFFER, p->strength) &&
            store(s, channel, LEVEL, high ? LEVEL_HIGH : 0) && store(s, channel, MODE, MODE_OUTPUT) &&
            store(s, channel, ENABLE, ENABLED) && store(s, channel, PULL, PULL_NONE);
+}
+
+bool art_usb_repeater_on(struct ArtSpmi *s, uint8_t slave, const uint8_t tune[ART_USB_TUNES], bool host)
+{
+    uint32_t channel;
+    if (!s || !tune || slave >= 2*ART_SPMI_BUS1 || !finish(s) ||
+        !find(s, (uint32_t)slave << 8 | REPEATER, &channel) || !store(s, channel, ENABLE, ENABLED)) return false;
+    for (unsigned i = 0; i < ART_USB_TUNES; ++i)
+        if (!store(s, channel, TUNE + i, tune[i])) return false;
+    uint8_t state = 0;
+    for (uint32_t i = 0;; ++i) {
+        if (!load(s, channel, STATE, &state)) return false;
+        if (state & RUNNING) break;
+        if (i == s->io.polls) return false;
+        s->io.pause(s->io.context);
+    }
+    // A host keeps the clock on because the bus can sleep while the repeater does.
+    return store(s, channel, CLOCK_FORCED, host ? CLOCK_ON : 0) && store(s, channel, CLOCK_VALUE, host ? CLOCK_ON : 0);
 }

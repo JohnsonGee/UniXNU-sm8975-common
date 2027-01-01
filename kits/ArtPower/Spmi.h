@@ -1,4 +1,4 @@
-// PMIC GPIO outputs behind the SPMI arbiter.
+// PMIC GPIO outputs and USB repeaters behind the SPMI arbiter.
 #pragma once
 #include "ArtCore/Io.h"
 
@@ -8,7 +8,8 @@ extern "C" {
 
 enum {
     ART_PMIC_PINS = 18,   // of the largest PMIC. Others have fewer.
-    ART_SPMI_BUS1 = 32    // added to a slave address on bus 1
+    ART_SPMI_BUS1 = 32,   // added to a slave address on bus 1
+    ART_USB_TUNES = 12    // settings of a USB repeater
 };
 
 struct ArtPmicPin {
@@ -36,6 +37,11 @@ bool art_spmi_open(struct ArtSpmi *spmi, const struct ArtIo *io);
 // that every setting was read back. After a failure the pin may have either
 // level. A command that times out blocks later calls until it finishes.
 bool art_pmic_pin_drive(struct ArtSpmi *spmi, const struct ArtPmicPin *pin, bool high);
+
+// Start the eUSB2 repeater of a PMIC after its rails and before the PHY of the
+// SoC. The board supplies all tuning registers in order. True means that the
+// settings were read back and the repeater runs. It stops with its rails.
+bool art_usb_repeater_on(struct ArtSpmi *spmi, uint8_t slave, const uint8_t tune[ART_USB_TUNES], bool host);
 
 #ifdef __cplusplus
 }
