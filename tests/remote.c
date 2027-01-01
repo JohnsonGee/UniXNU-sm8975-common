@@ -4,6 +4,7 @@
 #include "bridge.h"
 #include <string.h>
 #include "ArtRemote/Adsp.h"
+#include "ArtRemote/Glink.h"
 
 // All blocks belong to one simulated device, each at an offset of its own.
 #define BLOCK(name, base) \
@@ -95,6 +96,47 @@ static void link_arguments(void)
     }
 }
 
+static void glink_arguments(void)
+{
+    const struct ArtIo io = bridge(1);
+    const struct ArtSignal signal = {3, 0};
+    struct ArtSmem closed = {0};
+    struct ArtPipe pipe = {0};
+    struct ArtGlink glink = {0};
+    struct ArtChannel good = {"a", 8, 1, 7, 7}, bad[] = {{0, 8, 1, 0, 0}, {"", 8, 1, 0, 0}, {"a", 0, 1, 0, 0},
+        {"a", 8, 0, 0, 0}, {"a", 8, 33, 0, 0}, {"12345678901234567890123456789012", 8, 1, 0, 0}};
+    uint32_t channel, bytes;
+    require(!art_pipe_open(0, &closed, &io, 2, signal, false) && !art_pipe_open(&pipe, 0, &io, 2, signal, false));
+    for (unsigned i = 0; i < 5; ++i) {
+        const struct ArtIo part = incomplete(i);
+        pipe.smem = &closed;
+        require(!art_pipe_open(&pipe, &closed, i < 4 ? &part : 0, 2, signal, false) && !pipe.smem);
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        struct ArtPipe *const p = i ? &pipe : 0;
+        require(!art_pipe_readable(p) && !art_pipe_writable(p) && !art_pipe_peek(p, 0, &bytes, 1));
+        require(!art_pipe_skip(p, 8) && !art_pipe_send(p, 0, 0, 0, 0));
+    }
+    require(!art_glink_open(0, &closed, &io, 2, signal, false, &good, 1));
+    for (unsigned i = 0; i < 9; ++i) {
+        glink.failed = false;
+        glink.pipe.smem = &closed;
+        require(!art_glink_open(&glink, &closed, &io, 2, signal, false, i < 6 ? &bad[i] : i == 6 ? 0 : &good,
+                                   i == 7 ? 0 : i == 8 ? 0x10000 : 1) && glink.failed);
+        require(glink.pipe.smem && good.remote);  // refused before the rings
+    }
+    glink.failed = false;
+    require(!art_glink_open(&glink, &closed, &io, 2, signal, false, &good, 1) && glink.failed && !glink.pipe.smem);
+    for (unsigned i = 0; i < 2; ++i) {
+        struct ArtGlink *const g = i ? &glink : 0;
+        require(!art_glink_start(g) && art_glink_next(g, &channel, &bytes) == ART_GLINK_FAILED);
+        require(!art_glink_return(g, 0, 1) && !art_glink_request(g, 0, 1));
+    }
+    glink.failed = false;
+    require(art_glink_next(&glink, 0, &bytes) == ART_GLINK_FAILED);
+    require(art_glink_next(&glink, &channel, 0) == ART_GLINK_FAILED);
+}
+
 static void adsp_arguments(void)
 {
     const struct ArtIo io = bridge(1);
@@ -125,6 +167,7 @@ int main(void)
 {
     memory_arguments();
     link_arguments();
+    glink_arguments();
     adsp_arguments();
     struct ArtSmem smem = {0};
     struct ArtAoss aoss = {0};
@@ -133,6 +176,10 @@ int main(void)
     const struct ArtMonitor monitor = {&cookie, monitor_call, pause_once};
     struct ArtScm scm = {0};
     struct ArtAdsp adsp = {0};
+    struct ArtGlink glink = {0};
+    struct ArtPipe *const pipe = &glink.pipe;
+    struct ArtChannel *channels = 0;
+    char names[3][ART_GLINK_MAX_NAME + 1];
     struct ArtImage images[ART_ADSP_PARTS] = {{0}};
     struct ArtAdspPart parts[ART_ADSP_PARTS] = {{&images[0], 0, 0}, {&images[1], 0, 0}};
     uint8_t *files[ART_ADSP_PARTS] = {0};
@@ -226,6 +273,63 @@ int main(void)
             results[0] = art_adsp_stop(&adsp);
             results[1] = adsp.state;
             count = 2;
+        } else if (op == 'H') {
+            const uint32_t host = number();
+            const struct ArtSignal s = signal();
+            const bool running = number();
+            const uint32_t total = number();
+            require(total && total <= 3);
+            free(channels);
+            channels = malloc(total*sizeof(*channels));
+            memset(channels, 0x5a, total*sizeof(*channels));
+            for (uint32_t i = 0; i < total; ++i) {
+                channels[i].bytes = number();
+                channels[i].buffers = number();
+                channels[i].name = names[i];
+                const uint32_t length = number();
+                require(length <= ART_GLINK_MAX_NAME);
+                for (uint32_t j = 0; j < length; ++j) names[i][j] = (char)number();
+                names[i][length] = 0;
+            }
+            memset(&glink, 0x01, sizeof(glink));
+            glink.keeps = false;
+            results[0] = art_glink_open(&glink, &smem, &ipcc, host, s, running, channels, total);
+        } else if (op == 'h') {
+            results[0] = art_glink_start(&glink);
+        } else if (op == 'n') {
+            results[1] = results[2] = 0x5a;
+            results[0] = art_glink_next(&glink, &results[1], &results[2]);
+            count = 3;
+        } else if (op == 'y') {
+            const uint32_t channel = number();
+            results[0] = art_glink_return(&glink, channel, number());
+        } else if (op == 'q') {
+            const uint32_t channel = number();
+            results[0] = art_glink_request(&glink, channel, number());
+        } else if (op == 'v') {
+            results[0] = art_pipe_readable(pipe);
+            results[1] = art_pipe_writable(pipe);
+            count = 2;
+        } else if (op == 'd') {
+            results[0] = art_pipe_skip(pipe, number());
+        } else if (op == 'w') {
+            const uint32_t first = number(), second = number(), bytes = number();
+            uint8_t *const data = malloc(bytes ? bytes : 1);
+            for (uint32_t i = 0; i < bytes; ++i) data[i] = (uint8_t)number();
+            require(!bytes || !art_pipe_send(pipe, first, second, 0, bytes));
+            results[0] = art_pipe_send(pipe, first, second, data, bytes);
+            free(data);
+        } else if (op == 'k') {
+            const uint32_t at = number(), bytes = number();
+            uint8_t *const data = malloc(bytes ? bytes : 1);
+            require(!art_pipe_peek(pipe, at, 0, bytes));
+            results[0] = art_pipe_peek(pipe, at, data, bytes);
+            printf("= %x", results[0]);
+            for (uint32_t i = 0; results[0] && i < bytes; ++i) printf(" %x", data[i]);
+            puts("");
+            fflush(stdout);
+            free(data);
+            continue;
         } else if (op == 'R') {
             const uint32_t bytes = number();
             char *const text = malloc(bytes);
@@ -245,5 +349,6 @@ int main(void)
         fflush(stdout);
     }
     for (unsigned i = 0; i < ART_ADSP_PARTS; ++i) free(files[i]);
+    free(channels);
     return 0;
 }

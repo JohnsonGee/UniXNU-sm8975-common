@@ -327,6 +327,6 @@ class Peer:
 
 
 class RemoteBridge(Bridge):
-    source = " ".join(["ArtCore/Scm.c", "ArtCore/Image.c"] + [f"ArtRemote/{name}.c" for name in ("Smem", "Ipcc", "Aoss", "Smp2p",
-                                                                                    "Adsp")])
+    source = " ".join(["ArtCore/Scm.c", "ArtCore/Image.c"] + [f"ArtRemote/{name}.c" for name in (
+        "Smem", "Ipcc", "Aoss", "Smp2p", "Pipe", "Glink", "Adsp")])
     harness = "remote.c"
