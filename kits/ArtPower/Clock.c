@@ -31,8 +31,8 @@ static const uint32_t CLOCK_OFF = 1u << 31, LOCKED = 1u << 31, POWERED = 1u << 3
 
 // CHECKED branches report both directions. The state of VOTED ones also depends
 // on other processors, so only turning on can be confirmed. SILENT ones report
-// nothing useful. Once on, STAYS branches follow their domain and are not turned
-// off again.
+// nothing useful. Once on, STAYS branches follow their domain. They are not turned
+// off again unless something failed.
 enum { CHECKED = 0, VOTED = 1, SILENT = 2, GATED = 4, CORE = 8, PERIPHERY = 16, STAYS = 32 };
 enum {
     ROOT_UFS_AXI = 1, ROOT_UFS_UNIPRO, ROOT_UFS_ICE, ROOT_UFS_PHY_AUX, ROOT_USB_MASTER, ROOT_USB_UTMI,
@@ -379,7 +379,7 @@ static bool started(const struct ArtClocks *c, unsigned block)
 bool art_clocks_open(struct ArtClocks *c, const struct ArtIo io[ART_BLOCKS])
 {
     _Static_assert(sizeof(c->rates) >= ROOTS && sizeof(c->tried) >= ROOTS, "a root clock has no state");
-    _Static_assert(SOURCE_GPU_PLL <= 8, "a source does not fit its record");
+    _Static_assert(SOURCE_GPU_PLL < 8, "a source does not fit its record");
     if (!c || !io || c->io[ART_GCC].read32 || !art_io_bind(&c->io[ART_GCC], &io[ART_GCC])) return false;
     for (unsigned b = ART_GCC + 1; b < ART_BLOCKS; ++b) art_io_bind(&c->io[b], &io[b]);
     return true;
@@ -395,16 +395,29 @@ bool art_clocks_start(struct ArtClocks *c, unsigned block)
     return true;
 }
 
+// The firmware may have left a domain or branch on. A failed start turns that off too.
+static bool collapse(struct ArtClocks *c, unsigned domain)
+{
+    const struct ArtIo *io = &c->io[domains[domain].block];
+    const uint32_t control = domains[domain].control;
+    c->domains[domain] = HALF;
+    // The request has no effect while hardware controls the domain.
+    if (!change(io, control, COLLAPSE | HARDWARE | OVERRIDE, COLLAPSE)) return false;
+    if (domains[domain].shared) rest(io, 500);
+    else if (!art_reaches(io, control + DOMAIN_STATUS, DOWN, DOWN)) return false;
+    c->domains[domain] = 0;
+    return true;
+}
+
 bool art_domain_on(struct ArtClocks *c, unsigned domain)
 {
     if (domain >= ART_DOMAINS || !started(c, domains[domain].block) || c->domains[domain] >= LIMIT) return false;
     if (c->domains[domain]) return ++c->domains[domain];
     const struct ArtIo *io = &c->io[domains[domain].block];
     const uint32_t control = domains[domain].control, status = domains[domain].status;
-    const uint32_t before = art_get(io, control), up = status ? POWERED : (uint32_t)UP;
+    const uint32_t up = status ? POWERED : (uint32_t)UP;
     // Two cycles for each half of the supply, then until the clocks stop
     const uint32_t waits = 2u << 20 | 2u << 16 | (uint32_t)domains[domain].settle << 12;
-    if (before == UINT32_MAX) return false;
     bool ok = change(io, control, WAITS | HARDWARE | OVERRIDE, waits) && change(io, control, COLLAPSE, 0);
     // The status may still be the old one at first.
     rest(io, 1);
@@ -416,7 +429,7 @@ bool art_domain_on(struct ArtClocks *c, unsigned domain)
         ok = false;
     }
     if (ok) c->domains[domain] = 1;
-    else if (!change(io, control, COLLAPSE, before & COLLAPSE)) c->domains[domain] = HALF;
+    else collapse(c, domain);
     return ok;
 }
 
@@ -424,14 +437,7 @@ bool art_domain_off(struct ArtClocks *c, unsigned domain)
 {
     if (domain >= ART_DOMAINS || !started(c, domains[domain].block) || !c->domains[domain]) return false;
     if (c->domains[domain] > 1 && c->domains[domain] != HALF) return c->domains[domain]--;
-    const struct ArtIo *io = &c->io[domains[domain].block];
-    const uint32_t control = domains[domain].control;
-    c->domains[domain] = HALF;
-    if (!change(io, control, COLLAPSE, COLLAPSE)) return false;
-    if (domains[domain].shared) rest(io, 500);
-    else if (!art_reaches(io, control + DOMAIN_STATUS, DOWN, DOWN)) return false;
-    c->domains[domain] = 0;
-    return true;
+    return collapse(c, domain);
 }
 
 bool art_domain_idle(const struct ArtClocks *c, unsigned domain)
@@ -539,26 +545,65 @@ static bool select_rate(const struct ArtIo *io, unsigned root, unsigned rate)
     const uint32_t config = (uint32_t)rates[rate].select << 8 | rates[rate].divider |
                             (root == ROOT_PCIE_RCHNG ? 0 : (uint32_t)AUTOMATIC);
     if (!change(io, command + CONFIG, DIVIDER | SELECT | FRACTION | AUTOMATIC, config)) return false;
-    const uint32_t state = art_get(io, command);
-    if (state == UINT32_MAX) return false;
-    art_put(io, command, state | UPDATE);
-    return art_reaches(io, command, UPDATE, 0);
+    // The bit reads as one from the request until the switch. An earlier request may still
+    // wait and end with the old selection, so only one made while the bit was zero counts.
+    // One made while the registers did not answer may be lost. Both are made again.
+    bool asked = false;
+    for (uint32_t i = 0; i <= io->polls; ++i) {
+        const uint32_t state = art_get(io, command);
+        const bool answers = state != UINT32_MAX, waits = state & UPDATE;
+        if (answers && asked && !waits) return true;
+        if (answers && !asked) art_put(io, command, state | UPDATE);
+        asked = answers && (asked || !waits);
+        io->pause(io->context);
+    }
+    return false;
+}
+
+// A branch of the root that the firmware left on needs a source that runs. This owner
+// has none on, and those that stay on follow their domain.
+static bool inherited(const struct ArtClocks *c, unsigned root)
+{
+    for (unsigned i = 0; i < ART_CLOCKS; ++i)
+        if (clocks[i].root == root && !(clocks[i].flags & STAYS) && started(c, clocks[i].block) &&
+            art_get(&c->io[clocks[i].block], clocks[i].vote) >> clocks[i].bit & 1) return true;
+    return false;
+}
+
+// A root cannot leave a source that stopped, so other roots that the firmware left on a
+// PLL return to the crystal before it stops. Each PLL for video feeds one root.
+static bool pll_leave(struct ArtClocks *c, unsigned pll, unsigned root)
+{
+    const struct ArtIo *io = &c->io[plls[pll].block];
+    if (plls[pll].block == ART_VIDEOCC) return true;
+    for (unsigned r = 1; r < ROOTS; ++r) {
+        if (r == root || roots[r].block != plls[pll].block) continue;
+        const uint32_t config = art_get(io, roots[r].command + CONFIG), select = config >> 8 & 7;
+        if (config == UINT32_MAX) return false;
+        // Selections one to three are outputs of the PLL. After a failed switch they tell nothing.
+        if (!c->tried[r] && (!select || select > 3)) continue;
+        c->tried[r] |= 1 << SOURCE_GPU_PLL;
+        if (!select_rate(io, r, 0)) return false;
+        c->tried[r] &= (uint8_t)~(1 << SOURCE_GPU_PLL);
+    }
+    return true;
 }
 
 // Take a rate back and stop its source with the last user. The roots of a shared
 // PLL return to the crystal first because a root cannot leave a source that stopped.
-// So does one that may be between two sources.
+// So does one that may be between two sources or that feeds a clock of the firmware.
 static bool rate_drop(struct ArtClocks *c, unsigned root)
 {
     const unsigned rate = recorded(c, root), source = rates[rate].source;
+    const bool feeds = inherited(c, root);
     bool ok;
     c->rates[root] = 0;
     if (source >= SOURCE_GPU_PLL) {
         const unsigned pll = source - SOURCE_GPU_PLL;
-        ok = (!plls[pll].hz || select_rate(&c->io[roots[root].block], root, 0)) &&
-             (pll_used(c, pll, root, false) || pll_stop(c, pll));
+        ok = (!(plls[pll].hz || feeds) || select_rate(&c->io[roots[root].block], root, 0)) &&
+             (pll_used(c, pll, root, false) || (pll_leave(c, pll, root) && pll_stop(c, pll)));
     } else {
-        ok = !c->tried[root] || select_rate(&c->io[roots[root].block], root, 0);
+        ok = !(c->tried[root] || feeds) || select_rate(&c->io[roots[root].block], root, 0);
         if (ok) c->tried[root] = 0;
         ok = ok && vote(c, 0);
     }
@@ -631,6 +676,15 @@ bool art_clock_forget(struct ArtClocks *c, unsigned clock)
     return !c->rates[root] || !idle(c, root, ART_CLOCKS) || rate_drop(c, root);
 }
 
+static bool branch_stop(const struct ArtIo *io, unsigned clock, bool stays)
+{
+    const unsigned flags = clocks[clock].flags;
+    if (!stays && !change(io, clocks[clock].vote, 1u << clocks[clock].bit, 0)) return false;
+    if (!(flags & (VOTED | SILENT))) return art_reaches(io, clocks[clock].state, CLOCK_OFF, CLOCK_OFF);
+    rest(io, 10);
+    return true;
+}
+
 bool art_clock_on(struct ArtClocks *c, unsigned clock)
 {
     if (!usable(c, clock) || c->clocks[clock] >= LIMIT) return false;
@@ -638,15 +692,13 @@ bool art_clock_on(struct ArtClocks *c, unsigned clock)
     if (clocks[clock].root && (!rate || rate & MOVING)) return false;
     if (c->clocks[clock]) return ++c->clocks[clock];
     const struct ArtIo *io = &c->io[clocks[clock].block];
-    const uint32_t at = clocks[clock].vote, bit = 1u << clocks[clock].bit, before = art_get(io, at);
+    const uint32_t at = clocks[clock].vote, bit = 1u << clocks[clock].bit;
     const unsigned flags = clocks[clock].flags;
     const uint32_t keep = (flags & CORE ? KEEP_CORE : 0) | (flags & PERIPHERY ? KEEP_PERIPHERY : 0);
-    if (before == UINT32_MAX || (keep && !change(io, clocks[clock].state, keep, keep))) return false;
-    bool ok = change(io, at, bit, bit);
+    bool ok = (!keep || change(io, clocks[clock].state, keep, keep)) && change(io, at, bit, bit);
     if (flags & SILENT) rest(io, 10);
     else ok = ok && branch_runs(io, clock);
-    if (ok) c->clocks[clock] = 1;
-    else if (!change(io, at, bit, before & bit)) c->clocks[clock] = HALF;
+    c->clocks[clock] = ok ? 1 : branch_stop(io, clock, false) ? 0 : HALF;
     return ok;
 }
 
@@ -654,12 +706,10 @@ bool art_clock_off(struct ArtClocks *c, unsigned clock)
 {
     if (!usable(c, clock) || !c->clocks[clock]) return false;
     if (c->clocks[clock] > 1 && c->clocks[clock] != HALF) return c->clocks[clock]--;
-    const struct ArtIo *io = &c->io[clocks[clock].block];
-    const unsigned flags = clocks[clock].flags, root = clocks[clock].root;
+    const unsigned root = clocks[clock].root;
+    const bool stays = clocks[clock].flags & STAYS && c->clocks[clock] == 1;
     c->clocks[clock] = HALF;
-    if (!(flags & STAYS) && !change(io, clocks[clock].vote, 1u << clocks[clock].bit, 0)) return false;
-    if (flags & (VOTED | SILENT)) rest(io, 10);
-    else if (!art_reaches(io, clocks[clock].state, CLOCK_OFF, CLOCK_OFF)) return false;
+    if (!branch_stop(&c->io[clocks[clock].block], clock, stays)) return false;
     if (root && idle(c, root, clock) && !rate_drop(c, root)) return false;
     c->clocks[clock] = 0;
     return true;

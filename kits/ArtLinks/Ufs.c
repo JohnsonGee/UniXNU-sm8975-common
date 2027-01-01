@@ -35,6 +35,8 @@ enum {
     LINE_CONTROL = 0x155e, RATE = 0x156a, RATE_B = 2, MODE = 0x1571, FAST = 0x11, ADAPT = 0x15d4,
     UNIPRO_CLOCK = 0xd002, UNIPRO_CYCLES = 0xfff << 16, FORTY_NS = 0x9007, FORTY_NS_CYCLES = 0x3f
 };
+// The vendor driver asks for 17 cycles in 40 ns from major version 7 on and for 16 before.
+enum { CYCLES_IN_FORTY_NS = 17 };
 enum { CLOSED, OPEN, SAVED, PHY_RUNS, LINKED, ENDED };  // ended needs stop or save
 enum { STARTS = 4, ASKS = 3, LANES = 2, LAST_GEAR = 6, MAJOR = 7, AXI_MHZ = 450, UNIPRO_MHZ = 403, SLEEP_MS = 100 };
 
@@ -255,7 +257,7 @@ static bool connect(const struct ArtUfs *u, uint8_t *lanes)
     uint32_t none = 0;
     return host_on(u) && art_set(host, AXI_CYCLES, AXI_MHZ) &&
            adjust(host, UNIPRO_CLOCK, UNIPRO_CYCLES, UNIPRO_MHZ << 16) &&
-           adjust(host, FORTY_NS, FORTY_NS_CYCLES, 17) &&
+           adjust(host, FORTY_NS, FORTY_NS_CYCLES, CYCLES_IN_FORTY_NS) &&
            art_change(host, CONFIG, NO_CRYPTO_CHECK, NO_CRYPTO_CHECK) &&
            set(host, LINE_CONTROL, 0) && command(host, LINK_STARTUP, 0, &none) &&
            art_reaches(host, STATUS, CONNECTED, CONNECTED) &&

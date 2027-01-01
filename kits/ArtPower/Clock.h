@@ -64,7 +64,7 @@ struct ArtClocks {
     struct ArtIo io[ART_BLOCKS];
     uint8_t ready, clocks[ART_CLOCKS], domains[ART_DOMAINS];
     uint8_t rates[36];   // by root clock
-    uint8_t tried[36];   // sources since the last confirmed switch, by root clock
+    uint8_t tried[36];   // sources since the last confirmed switch, by root clock, and one bit for PLLs
     uint32_t added[2];   // source votes that were not already set by the firmware
 };
 
@@ -79,9 +79,9 @@ bool art_clocks_open(struct ArtClocks *clocks, const struct ArtIo io[ART_BLOCKS]
 bool art_clocks_start(struct ArtClocks *clocks, unsigned block);
 
 // Domains and clocks are counted. Only the last user turns them off and only
-// users of this owner can. If turning on fails, nothing stays on, except when the
-// registers stop answering. It is not idle then. After that, and if turning off
-// fails, only turning off is allowed until it succeeds.
+// users of this owner can. If turning on fails it is turned off again, also if the
+// firmware had left it on. It is not idle if that is not confirmed. Then, and if
+// turning off fails, only turning off is allowed until it succeeds.
 bool art_domain_on(struct ArtClocks *clocks, unsigned domain);
 bool art_domain_off(struct ArtClocks *clocks, unsigned domain);
 
