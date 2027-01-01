@@ -533,6 +533,14 @@ class Clock(Bridge):
     def off(self, name):
         return self.call("C", self.clocks[name])[0]
 
+    def idle(self, name, domain=False):
+        return self.call("I", self.domains[name + "_DOMAIN"])[0] if domain else self.call("i", self.clocks[name])[0]
+
+    def give_back(self, name, domain=False):
+        """Turn off what a failed start left on. It is refused again until then."""
+        on, off = (self.domain, lambda name: self.domain(name, False)) if domain else (self.on, self.off)
+        self.assertEqual((on(name), off(name), self.idle(name, domain), off(name)), (0, 1, 1, 0), name)
+
     def rate(self, name, hz, level=448):
         return self.call("f", self.clocks[name], hz, level)[0]
 
@@ -777,7 +785,7 @@ class Clock(Bridge):
 
     def sweep(self, steps, check, failed=lambda step, values: None):
         """The bus dies at every single access once. Each step then fails, and works again later."""
-        total = reported = 0
+        total = reported = left = 0
         for i, (step, *values) in enumerate(steps):
             before = self.keep()
             self.assertEqual(step(*values), 1, values)
@@ -792,6 +800,13 @@ class Clock(Bridge):
                     if values[-1] is False or step == self.off:
                         turn_on = self.domain if step == self.domain else self.on
                         self.assertEqual(turn_on(values[0]), 0)
+                    elif step in (self.on, self.domain) and not self.idle(values[0], step == self.domain):
+                        left += 1
+                        self.give_back(values[0], step == self.domain)
+                        # The last clock of a root takes its rate along.
+                        rates = [more for other, *more in steps[:i] if other == self.rate and step == self.on and
+                                 CLOCKS[more[0]][3] == CLOCKS[values[0]][3]]
+                        self.assertEqual([self.rate(*more) for more in rates[-1:]], [1] * len(rates[-1:]))
                     failed(step, values)
                     self.assertEqual(step(*values), 1, (values, access))
                 # What follows is known already if the step ended in the usual state.
@@ -804,6 +819,7 @@ class Clock(Bridge):
             self.assertEqual(step(*values), 1)
         check(self.device)
         self.assertGreater(reported, total * 0.9)
+        self.assertGreater(left, 10)
 
     def test_bus_failures(self):
         device = self.attach()
@@ -814,10 +830,7 @@ class Clock(Bridge):
         final = {a: self.device.get(a) for a in (PLL_VOTES, GATE_VOTES, 0x152020, 0x177018, 0x17707c, 0x139028)}
 
         def check(device):
-            own = device.get(PLL_VOTES) ^ final[PLL_VOTES]
-            self.assertEqual(own & ~(1 << 0 | 1 << 4 | 1 << 5), 0)
-            self.assertEqual({a: device.get(a) for a in final if a != PLL_VOTES},
-                             {a: v for a, v in final.items() if a != PLL_VOTES})
+            self.assertEqual({a: device.get(a) for a in final}, final)
         self.back(before)
         self.sweep(steps, check)
 
@@ -833,6 +846,33 @@ class Clock(Bridge):
             if not device.dead:
                 break
         self.assertGreater(access, 4)
+
+    def test_votes_end_with_their_rate(self):
+        """A rate that failed anywhere can be given up, and no vote of its sources stays."""
+        for name, old, new in (("UFS_AXI", None, 450000000), ("UFS_AXI", 450000000, 100000000),
+                               ("UFS_AXI", 100000000, 450000000), ("GPU_HUB", None, 400000000),
+                               ("GPU_HUB", 400000000, 150000000), ("USB_UTMI", None, XO)):
+            for again in (False, True):
+                access = 0
+                while True:
+                    access += 1
+                    device = self.attach()
+                    votes = [device.get(register) for register in (PLL_VOTES, GATE_VOTES)]
+                    self.assertTrue(old is None or self.rate(name, old))
+                    device.fail_at = device.accesses + access
+                    ok = self.rate(name, new)
+                    if not device.dead:
+                        break
+                    device.fail_at, device.dead = None, False
+                    if again and not ok:
+                        # Another failed change must not hide the first one.
+                        device.stuck = {CLOCKS[name][3]}
+                        self.assertEqual(self.rate(name, new), 0)
+                        self.assertEqual(self.forget(name), 0)
+                        device.stuck = set()
+                    self.assertEqual((self.forget(name), self.on(name)), (1, 0), (name, old, new, access))
+                    self.assertEqual([device.get(register) for register in (PLL_VOTES, GATE_VOTES)], votes)
+                self.assertGreater(access, 4)
 
     def test_counts_have_a_limit(self):
         self.attach()
@@ -1209,9 +1249,8 @@ class Clock(Bridge):
             ok = action(name, hz) if action == self.rate else action(name)
             died, device.fail_at, device.dead, device.stuck = device.dead, None, False, set()
             failures += not ok
-            if died and not ok and action == self.on:
-                # The clock may be on.
-                self.assertEqual((self.on(name), self.off(name)), (1, 1))
+            if not ok and action == self.on and CLOCKS[name][3] in rates and not self.idle(name) and died:
+                self.give_back(name)
             if ok and action == self.rate:
                 rates[root] = hz
             if ok and action in (self.rate, self.on):

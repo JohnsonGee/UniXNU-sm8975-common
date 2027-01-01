@@ -43,6 +43,8 @@ static void arguments(void)
         require(!art_domain_on(c, ART_GPU_CX_DOMAIN) && !art_domain_off(c, ART_UFS_DOMAIN));
         require(!art_clock_on(c, ART_CLOCKS) && !art_clock_off(c, ART_CLOCKS));
         require(!art_clock_on(c, ART_UFS_REF) && !art_clock_off(c, ART_UFS_AHB));
+        require(!art_clock_idle(c, ART_CLOCKS) && art_clock_idle(c, ART_UFS_AHB) == ready);
+        require(!art_domain_idle(c, ART_DOMAINS) && art_domain_idle(c, ART_UFS_DOMAIN) == ready);
         require(!art_clock_rate(c, ART_CLOCKS, 19200000, 448) && !art_clock_rate(c, ART_UFS_AHB, 0, 448));
         require(!art_clock_rate(c, ART_UFS_AXI, 0, 448) && !art_clock_rate(c, ART_UFS_AXI, 1, 448));
         require(!art_clock_forget(c, ART_CLOCKS) && !art_clock_forget(c, ART_UFS_AHB));
@@ -96,6 +98,10 @@ int main(void)
             ok = art_clock_on(&clocks, first);
         } else if (op == 'C') {
             ok = art_clock_off(&clocks, first);
+        } else if (op == 'i') {
+            ok = art_clock_idle(&clocks, first);
+        } else if (op == 'I') {
+            ok = art_domain_idle(&clocks, first);
         } else if (op == 'm') {
             ok = art_clock_from_phy(&clocks, first, number());
         } else if (op == 'x') {

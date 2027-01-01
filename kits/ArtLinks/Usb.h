@@ -34,7 +34,8 @@ struct ArtUsb {
 
 // Take the register access of every window. No register is read or written. The
 // controller and both PHYs must be off or in the state after their resets. That
-// is also how to start over when stopping fails. sleep_us gets the context of
+// is also how to start over when stopping fails, with the windows that usb already
+// has if nothing else is at hand. sleep_us gets the context of
 // the controller and returns after at least the given time. Starting the
 // controller can take a little more than 200 ms and stopping it twice as long.
 // The poll limits must allow one millisecond for the controller and ten for the

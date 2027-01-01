@@ -125,8 +125,9 @@ bool art_pcie_turn_off(struct ArtPcie *pcie);
 // and turns the clocks off. Turning on starts again with the resets and
 // art_pcie_prepare. After a failure, such as a link that stays up for 105 ms or
 // that somebody else started, devices may still reach memory. Call this again, or
-// turn off the pipe clocks, hold both resets and open the port again. A reset with
-// the link up and its clocks on can crash the SoC.
+// turn off the pipe clocks, pulse both resets and open the port again, also with the
+// access that it already has. A reset with the link up and its clocks on can crash
+// the SoC.
 bool art_pcie_stop(struct ArtPcie *pcie);
 
 #ifdef __cplusplus

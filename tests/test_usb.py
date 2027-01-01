@@ -661,16 +661,22 @@ class UsbTest(Bridge):
 
     def test_open_again(self):
         """The way out if the controller never confirms that it stopped."""
-        device = self.attach()
-        self.assertTrue(self.up(1))
-        device.drive()
-        device.dead = True
-        self.assertEqual((self.ask("C"), self.ask("C"), self.ask("S"), self.ask("r", 0)), (0, 0, 0, 0))
-        device.dead, device.pipe, device.core_on, device.accesses = False, False, False, 0
-        device.reset3()
-        self.attach(device)
-        self.assertTrue(self.up(0))
-        self.ready(0)
+        for same in (False, True):
+            device = self.attach()
+            self.assertTrue(self.up(1))
+            device.drive()
+            device.dead = True
+            self.assertEqual((self.ask("C"), self.ask("C"), self.ask("S"), self.ask("r", 0)), (0, 0, 0, 0))
+            device.dead, device.pipe, device.core_on, device.accesses = False, False, False, 0
+            device.reset3()
+            if same:
+                self.assertEqual((self.ask("O"), device.accesses), (1, 0))
+            else:
+                self.attach(device)
+            # Nothing is left to stop.
+            self.assertEqual((self.ask("C"), self.ask("S"), device.accesses), (1, 1, 0))
+            self.assertTrue(self.up(0))
+            self.ready(0)
 
     def test_every_access_can_fail(self):
         for fast in (0, 1):

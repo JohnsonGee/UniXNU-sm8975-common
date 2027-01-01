@@ -63,6 +63,7 @@ static void arguments(void)
     for (unsigned i = 0; i < 4; ++i) {
         io[ART_USB_PHY3] = incomplete(i);
         require(art_usb_open(&usb, io, sleep_block) && !art_usb3_phy_load(&usb, false));
+        require(art_usb_open(&usb, usb.io, usb.sleep_us) && !art_usb3_phy_load(&usb, false));
     }
 }
 
@@ -79,6 +80,8 @@ int main(void)
             for (unsigned i = 0; i < ART_USB_WINDOWS; ++i)
                 io[i] = (struct ArtIo){&bases[i], read_block, write_block, pause_block, polls};
             ok = art_usb_open(&usb, io, sleep_block);
+        } else if (op == 'O') {
+            ok = art_usb_open(&usb, usb.io, usb.sleep_us);   // the windows that it already has
         } else if (op == 'r') {
             ok = art_usb2_phy_rails(&usb, number());
         } else if (op == 'f') {

@@ -75,6 +75,8 @@ int main(void)
         if (op == 'o') {
             const struct ArtPcieAccess all = access(number());
             result = art_pcie_open(&pcie, &all);
+        } else if (op == 'O') {
+            result = art_pcie_open(&pcie, &pcie.on);   // the access that it already has
         } else if (op == 'K') {
             kept = pcie;
             result = 1;

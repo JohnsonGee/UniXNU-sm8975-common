@@ -64,6 +64,7 @@ struct ArtClocks {
     struct ArtIo io[ART_BLOCKS];
     uint8_t ready, clocks[ART_CLOCKS], domains[ART_DOMAINS];
     uint8_t rates[36];   // by root clock
+    uint8_t tried[36];   // sources since the last confirmed switch, by root clock
     uint32_t added[2];   // source votes that were not already set by the firmware
 };
 
@@ -79,10 +80,14 @@ bool art_clocks_start(struct ArtClocks *clocks, unsigned block);
 
 // Domains and clocks are counted. Only the last user turns them off and only
 // users of this owner can. If turning on fails, nothing stays on, except when the
-// registers stop answering. Turn it on and off again then. If turning off fails,
-// only turning off again is allowed.
+// registers stop answering. It is not idle then. After that, and if turning off
+// fails, only turning off is allowed until it succeeds.
 bool art_domain_on(struct ArtClocks *clocks, unsigned domain);
 bool art_domain_off(struct ArtClocks *clocks, unsigned domain);
+
+// This owner left nothing on. No register is accessed.
+bool art_domain_idle(const struct ArtClocks *clocks, unsigned domain);
+bool art_clock_idle(const struct ArtClocks *clocks, unsigned clock);
 
 // Select one of the listed rates for a clock and all others with the same root.
 // level is the lowest level that is voted for on CX, MX and, for video and
@@ -93,10 +98,10 @@ bool art_domain_off(struct ArtClocks *clocks, unsigned domain);
 // until a rate is set. Ask again, also for the old rate, or forget it.
 bool art_clock_rate(struct ArtClocks *clocks, unsigned clock, uint32_t hz, unsigned level);
 
-// Give up a rate, such as after one of its clocks failed to turn on. Without this
-// its PLL runs on, and the rails must stay. True means that the root has no rate or
-// that another clock holds on to it, which gives it up when it has turned off.
-// After false ask again.
+// Give up a rate, such as after one of its clocks failed to turn on or after a
+// failed change. Without this its PLL runs on, and the rails must stay. True means
+// that the root has no rate and its votes are gone, or that another clock holds on to
+// it, which gives it up when it has turned off. After false ask again.
 bool art_clock_forget(struct ArtClocks *clocks, unsigned clock);
 bool art_clock_on(struct ArtClocks *clocks, unsigned clock);
 bool art_clock_off(struct ArtClocks *clocks, unsigned clock);

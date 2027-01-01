@@ -644,9 +644,10 @@ class Pcie(Bridge):
         self.assertFalse(self.step("x"))
         self.recovers(device, "x")
         # Without a message of this start the status says nothing about the link.
-        for again in ("q", "o"):
+        for again in ("q", "o", "O"):
             device = self.bring("plsbtrx")
-            self.halt(device) if again == "q" else self.assertEqual(self.call("o", POLLS), [1])
+            self.halt(device) if again == "q" else self.assertEqual(
+                self.call(again, *[POLLS] * (again == "o")), [1])
             device.reset()
             for name in "plsbtr":
                 self.assertTrue(self.step(name), name)

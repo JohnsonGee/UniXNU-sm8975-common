@@ -94,16 +94,18 @@ bool art_usb_open(struct ArtUsb *u, const struct ArtIo io[ART_USB_WINDOWS],
                      void (*sleep_us)(void *context, uint32_t us))
 {
     if (!u) return false;
-    u->io[ART_USB_CORE].read32 = u->io[ART_USB_PHY3].read32 = 0;
     u->usb2 = u->usb3 = u->controller = OFF;
-    if (!io || !sleep_us) return false;
     u->sleep_us = sleep_us;
-    art_io_bind(&u->io[ART_USB_PHY3], &io[ART_USB_PHY3]);
-    // The controller goes last because its callbacks mark an open owner.
-    return art_io_bind(&u->io[ART_USB_PHY2], &io[ART_USB_PHY2]) &&
-           art_io_bind(&u->io[ART_USB_DEBUGGER], &io[ART_USB_DEBUGGER]) &&
-           art_io_bind(&u->io[ART_USB_NOTICE], &io[ART_USB_NOTICE]) &&
-           art_io_bind(&u->io[ART_USB_CORE], &io[ART_USB_CORE]);
+    // io may be the windows that are open already, so nothing is cleared before its use.
+    bool ok = io && sleep_us;
+    for (unsigned i = 0; i < ART_USB_WINDOWS; ++i) {
+        const bool bound = ok && art_io_bind(&u->io[i], &io[i]);
+        if (i == ART_USB_PHY3 && ok && !bound) u->io[i].read32 = 0;
+        else ok = bound;
+    }
+    // The callbacks of the controller mark an open owner.
+    if (!ok) u->io[ART_USB_CORE].read32 = 0;
+    return ok;
 }
 
 // eUSB2 PHY
