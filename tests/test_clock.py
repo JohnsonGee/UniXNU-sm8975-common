@@ -276,6 +276,8 @@ class Board:
             self.store[register] = self.others[register]
         for base in PLLS.values():
             self.store[base] = 1 << 8   # not calibrated
+        for control in self.controls:
+            self.store[control] = 1     # off
 
     def copy(self):
         """A second device in the same state while nothing is in progress."""
@@ -743,6 +745,39 @@ class Clock(Bridge):
                 self.assertGreater(first, 4)
             self.assertGreater(idle, 4)
 
+    def test_domain_above_one_of_the_firmware(self):
+        """The firmware left both camera domains on. Whatever fails, the upper one never goes first."""
+        above, below = PARENTS["CAM_TITAN_TOP"], "CAM_TITAN_TOP"
+        for control in (0, 6):
+            device = self.attach(polls=10)
+            for name in (above, below):
+                device.store[DOMAINS[name][0]] = control
+                device.up.add(name)
+            before, failed = self.keep(), 0
+            for length in (1, 2, 5, 12, 1000):
+                for first in range(1, 40):
+                    device = self.back(before)
+                    last = device.accesses + first
+                    device.silent = range(last, last + length)
+                    ok = self.domain(above)
+                    ended, device.silent = device.accesses < last, range(0)
+                    if ended:
+                        break
+                    failed += not ok
+                    if ok or not self.idle(above, True):
+                        self.assertEqual(self.domain(above, False), 1)
+                    self.assertEqual((device.up, self.idle(below, True)), (set(), 1))
+                    self.assertEqual((self.domain(above), self.domain(below)), (1, 1))
+                self.assertGreater(first, 4)
+            self.assertGreater(failed, 20)
+            # It waits for one that does not turn off.
+            device = self.back(before)
+            device.stuck = {below}
+            device.silent = range(device.accesses + 1, device.accesses + 2)
+            self.assertEqual((self.domain(above), self.domain(above, False), above in device.up), (0, 0, True))
+            device.stuck = set()
+            self.assertEqual((self.domain(above, False), device.up, self.idle(below, True)), (1, set(), 1))
+
     def test_old_status_is_not_trusted(self):
         # The status of the GPU domain follows its control with a delay.
         device = self.attach()
@@ -1117,6 +1152,39 @@ class Clock(Bridge):
             self.assertEqual((self.rate(name, hz), self.forget(name)), (1, 1))
             self.assertNotIn(ROOTS[other][0], [address for address, _ in device.log])
 
+    def test_failed_switches_of_other_roots(self):
+        """A root that was never on the PLL does not hold it, and keeps the rate that it has."""
+        for refuse in (True, False):
+            device = self.attach()
+            self.assertEqual((self.rate("GPU_AHB", 400000000), self.on("GPU_AHB")), (1, 1))
+            self.assertEqual((self.rate("GPU_GMU", 556000000), self.on("GPU_GMU")), (1, 1))
+            if refuse:
+                device.refuse = ROOTS["HUB"][0] + 4
+            else:
+                device.stuck.add("HUB")
+            self.assertEqual(self.rate("GPU_AHB", 150000000), 0)
+            device.refuse = None
+            self.assertEqual((self.off("GPU_GMU"), device.get(PLLS["GPU_PLL"]) & 1), (1, 0))
+            self.assertEqual(device.root("HUB"), 400000000)
+            device.stuck.clear()
+            self.assertEqual((self.rate("GPU_AHB", 400000000), self.off("GPU_AHB")), (1, 1))
+        device = self.attach()
+        self.assertEqual((self.rate("CAM_TOP_AHB", 80000000), self.on("CAM_TOP_AHB")), (1, 1))
+        device.stuck.add("CAM_XO")
+        self.assertEqual((self.rate("CAM_QDSS_DEBUG_XO", XO), self.off("CAM_TOP_AHB")), (0, 1))
+        self.assertEqual(device.get(PLLS["CAM_PLL0"]) & 1, 0)
+        # A confirmed switch ends the doubt.
+        device = self.attach()
+        self.firmware_pll(device, "CAM_PLL0", 1200000000, 0x8407)
+        device.config["CAM_NOC"] = device.store[ROOTS["CAM_NOC"][0] + 4] = 0x100105
+        self.assertEqual(self.rate("CAM_TOP_AHB", 80000000), 1)
+        device.stuck.add("CAM_NOC")
+        self.assertEqual(self.forget("CAM_TOP_AHB"), 0)
+        device.stuck.clear()
+        self.assertEqual((self.rate("CAMNOC_RT_AXI", 400000000), self.forget("CAMNOC_RT_AXI")), (1, 1))
+        device.stuck.add("CAM_NOC")
+        self.assertEqual((self.forget("CAM_TOP_AHB"), device.get(PLLS["CAM_PLL0"]) & 1), (1, 0))
+
     def test_roots_of_other_sources(self):
         """A root that is not on the PLL is left alone, unless its last switch may not have happened."""
         for name, hz, pll, other, config, clock in (
@@ -1137,9 +1205,129 @@ class Clock(Bridge):
         device.store[CLOCKS["GPU_AHB"][1]] = 1
         self.assertEqual(self.rate("GPU_GMU", 556000000), 1)
         device.stuck.add("HUB")
+        # Also if one of the accesses before the switch got no answer
+        before = self.keep()
+        for first in range(1, 12):
+            device = self.back(before)
+            device.silent = range(device.accesses + first, device.accesses + first + 1)
+            self.assertEqual(self.rate("GPU_AHB", 150000000), 0)
+            device.silent = range(0)
+            self.assertEqual((self.forget("GPU_GMU"), device.get(PLLS["GPU_PLL"]) & 1), (0, 1))
+        device = self.back(before)
         self.assertEqual((self.rate("GPU_AHB", 150000000), self.forget("GPU_GMU")), (0, 0))
         device.stuck.clear()
         self.assertEqual((self.forget("GPU_GMU"), device.root("HUB"), self.forget("GPU_AHB")), (1, XO, 1))
+
+    def left_by_firmware(self, device, rng):
+        """Some domains, clocks and PLLs run already, in any state that hardware allows."""
+        for name in rng.sample(list(DOMAINS), 5):
+            if name not in PARENTS or PARENTS[name] in device.up:
+                device.store[DOMAINS[name][0]] = rng.choice((0, 2, 4, 6))
+                device.up.add(name)
+        for name, (hz, mode, bit, gate) in FIXED.items():
+            if rng.random() < .5:
+                device.store[PLL_VOTES] |= 1 << bit
+                device.store[GATE_VOTES] |= 1 << gate if gate else 0
+                device.locked.add(mode)
+        for name, hz, user in (("CAM_PLL0", 1200000000, 0x8407), ("GPU_PLL", 556000000, 7)):
+            if rng.random() < .5:
+                self.firmware_pll(device, name, hz, user)
+        for root, (command, sources) in ROOTS.items():
+            config = rng.choice([s for s in sources if device.source(sources[s])]) << 8 | 1
+            device.config[root] = device.store[command + 4] = config
+        for name in rng.sample(list(CLOCKS), 12):
+            _, vote, bit, _, _ = CLOCKS[name]
+            if vote not in device.others:
+                device.store[vote] = device.get(vote) | 1 << bit
+
+    def test_random_faults(self, seeds=range(25), steps=40):
+        """Random calls with random faults after any firmware. The device objects to a lost source or a domain that
+        goes first. What counts as off is off, roots of others stay, and everything can be turned off at the end."""
+        again = {self.rate: self.forget, self.on: self.off, self.domain: lambda name: self.domain(name, False)}
+        for seed in seeds:
+            rng = random.Random(seed)
+            device = self.attach(polls=10)
+            self.left_by_firmware(device, rng)
+            votes = [device.get(register) for register in (PLL_VOTES, GATE_VOTES)]
+            groups = rng.sample(("UFS", "USB", "GPU", "VIDEO", "CAM"), 2)
+            used = [name for name in CLOCKS if name.startswith(tuple(groups))]
+            domains = [name for name in DOMAINS if name.startswith(tuple(groups))]
+            rated, touched = {}, set()
+            for _ in range(steps):
+                action = rng.choice((self.rate, self.rate, self.on, self.on, self.off, self.forget, self.domain,
+                                     again[self.domain]))
+                name = rng.choice(used if action not in (self.domain, again[self.domain]) else domains)
+                if name in used:
+                    root, values = CLOCKS[name][3], (name,)
+                    if action == self.rate and root == "-":
+                        continue
+                    values += (rng.choice(list(RATES[root])),) if action == self.rate else ()
+                else:
+                    root, values = None, (name,)
+                    # The owner keeps the order of its own domains.
+                    if name in PARENTS.values() and action != self.domain and any(
+                            not self.idle(child, True) for child, parent in PARENTS.items() if parent == name):
+                        continue
+                    if name in PARENTS and self.idle(PARENTS[name], True):
+                        continue
+                fault = rng.randrange(5)
+                if fault == 1:
+                    first = device.accesses + rng.randrange(1, 30)
+                    device.silent = range(first, first + rng.choice((2, 3, 8, 40)))   # see test_lost_requests
+                elif fault == 2:
+                    device.stuck = {rng.choice((root or name, name))}
+                elif fault == 3:
+                    device.late = rng.randrange(1, 30)
+                elif fault == 4 and root:
+                    device.refuse = rng.choice((CLOCKS[name][1], *([ROOTS[root][0] + 4] if root != "-" else ())))
+                before, writes, late = dict(device.config), device.writes, set(device.switching)
+                with self.subTest(seed=seed, call=(action.__name__, *values), fault=fault):
+                    ok = action(*values)
+                    for other, config in device.config.items():
+                        # An earlier switch may end only now.
+                        if other not in late | {root} and config != before[other]:
+                            self.assertTrue("PLL" in ROOTS[other][1][before[other] >> 8 & 7] and other not in rated)
+                            self.assertEqual(config >> 8 & 7, 0)
+                    if device.writes == writes:
+                        pass
+                    elif root is None:
+                        touched.add(name)
+                        if self.idle(name, True) and not DOMAINS[name][3]:
+                            self.assertNotIn(name, device.up)
+                    elif action in (self.on, self.off) and self.idle(name) and not (ok and "stays" in CLOCKS[name][4]):
+                        self.assertFalse(device.enabled(name))
+                    if action == self.rate and ok:
+                        rated[root] = values[1]
+                    elif action != self.on:
+                        rated.pop(root, None)
+                    for other, hz in rated.items():
+                        self.assertAlmostEqual(device.root(other), hz, delta=600)
+                device.silent, device.stuck, device.late, device.refuse = range(0), set(), 0, None
+            with self.subTest(seed=seed, call="end"):
+                for name in used:
+                    for _ in range(50):
+                        if self.idle(name):
+                            break
+                        self.off(name)
+                    self.assertEqual(self.idle(name), 1, name)
+                for name in used:
+                    if CLOCKS[name][3] != "-":
+                        self.assertIn(1, [self.forget(name) for _ in range(5)], name)
+                for name in reversed(domains):
+                    for _ in range(50):
+                        if self.idle(name, True):
+                            break
+                        self.domain(name, False)
+                    self.assertEqual(self.idle(name, True), 1, name)
+                    if name in touched and not DOMAINS[name][3]:
+                        self.assertNotIn(name, device.up)
+                self.assertEqual([device.get(register) & ~sum(1 << bit for bit in self.votes_of(register))
+                                  for register in (PLL_VOTES, GATE_VOTES)],
+                                 [vote & ~sum(1 << bit for bit in self.votes_of(register))
+                                  for register, vote in zip((PLL_VOTES, GATE_VOTES), votes)])
+
+    def votes_of(self, register):
+        return [bit for _, vote, bit, _, _ in CLOCKS.values() if vote == register]
 
     def test_counts_have_a_limit(self):
         self.attach()

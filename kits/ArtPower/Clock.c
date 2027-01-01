@@ -401,6 +401,10 @@ static bool collapse(struct ArtClocks *c, unsigned domain)
     const struct ArtIo *io = &c->io[domains[domain].block];
     const uint32_t control = domains[domain].control;
     c->domains[domain] = HALF;
+    // A domain below this one goes first, unless it has a user.
+    if (domain == ART_CAM_TITAN_TOP_CX_DOMAIN &&
+        (!c->domains[ART_CAM_TITAN_TOP_DOMAIN] || c->domains[ART_CAM_TITAN_TOP_DOMAIN] == HALF) &&
+        !collapse(c, ART_CAM_TITAN_TOP_DOMAIN)) return false;
     // The request has no effect while hardware controls the domain.
     if (!change(io, control, COLLAPSE | HARDWARE | OVERRIDE, COLLAPSE)) return false;
     if (domains[domain].shared) rest(io, 500);
@@ -538,12 +542,23 @@ static bool pll_run(struct ArtClocks *c, unsigned root, unsigned rate, unsigned 
     return ok;
 }
 
-static bool select_rate(const struct ArtIo *io, unsigned root, unsigned rate)
+// Selections one to three of a root that can use a PLL are its outputs.
+static bool on_pll(uint32_t config)
 {
+    return (config & SELECT) && (config & SELECT) <= 3 << 8;
+}
+
+static bool select_rate(struct ArtClocks *c, unsigned root, unsigned rate)
+{
+    const struct ArtIo *io = &c->io[roots[root].block];
     const uint32_t command = roots[root].command;
     // Only the clock for PCIe rate changes ignores idle requests.
     const uint32_t config = (uint32_t)rates[rate].select << 8 | rates[rate].divider |
                             (root == ROOT_PCIE_RCHNG ? 0 : (uint32_t)AUTOMATIC);
+    const uint32_t before = art_get(io, command + CONFIG);
+    if (before == UINT32_MAX) return false;
+    // The register forgets this before the switch is confirmed.
+    if (on_pll(before)) c->tried[root] |= 1 << SOURCE_GPU_PLL;
     if (!change(io, command + CONFIG, DIVIDER | SELECT | FRACTION | AUTOMATIC, config)) return false;
     // The bit reads as one from the request until the switch. An earlier request may still
     // wait and end with the old selection, so only one made while the bit was zero counts.
@@ -552,7 +567,10 @@ static bool select_rate(const struct ArtIo *io, unsigned root, unsigned rate)
     for (uint32_t i = 0; i <= io->polls; ++i) {
         const uint32_t state = art_get(io, command);
         const bool answers = state != UINT32_MAX, waits = state & UPDATE;
-        if (answers && asked && !waits) return true;
+        if (answers && asked && !waits) {
+            c->tried[root] &= (uint8_t)~(1 << SOURCE_GPU_PLL);
+            return true;
+        }
         if (answers && !asked) art_put(io, command, state | UPDATE);
         asked = answers && (asked || !waits);
         io->pause(io->context);
@@ -578,13 +596,9 @@ static bool pll_leave(struct ArtClocks *c, unsigned pll, unsigned root)
     if (plls[pll].block == ART_VIDEOCC) return true;
     for (unsigned r = 1; r < ROOTS; ++r) {
         if (r == root || roots[r].block != plls[pll].block) continue;
-        const uint32_t config = art_get(io, roots[r].command + CONFIG), select = config >> 8 & 7;
+        const uint32_t config = art_get(io, roots[r].command + CONFIG);
         if (config == UINT32_MAX) return false;
-        // Selections one to three are outputs of the PLL. After a failed switch they tell nothing.
-        if (!c->tried[r] && (!select || select > 3)) continue;
-        c->tried[r] |= 1 << SOURCE_GPU_PLL;
-        if (!select_rate(io, r, 0)) return false;
-        c->tried[r] &= (uint8_t)~(1 << SOURCE_GPU_PLL);
+        if ((on_pll(config) || c->tried[r] >> SOURCE_GPU_PLL) && !select_rate(c, r, 0)) return false;
     }
     return true;
 }
@@ -600,10 +614,10 @@ static bool rate_drop(struct ArtClocks *c, unsigned root)
     c->rates[root] = 0;
     if (source >= SOURCE_GPU_PLL) {
         const unsigned pll = source - SOURCE_GPU_PLL;
-        ok = (!(plls[pll].hz || feeds) || select_rate(&c->io[roots[root].block], root, 0)) &&
+        ok = (!(plls[pll].hz || feeds) || select_rate(c, root, 0)) &&
              (pll_used(c, pll, root, false) || (pll_leave(c, pll, root) && pll_stop(c, pll)));
     } else {
-        ok = !(c->tried[root] || feeds) || select_rate(&c->io[roots[root].block], root, 0);
+        ok = !(c->tried[root] || feeds) || select_rate(c, root, 0);
         if (ok) c->tried[root] = 0;
         ok = ok && vote(c, 0);
     }
@@ -636,7 +650,7 @@ bool art_clock_rate(struct ArtClocks *c, unsigned clock, uint32_t hz, unsigned l
     if (source >= SOURCE_GPU_PLL) {
         if (!pll_run(c, root, next, level)) return false;
         // The selection is the same at all rates of this root.
-        if ((!now || now & MOVING) && !select_rate(&c->io[roots[root].block], root, next)) return false;
+        if ((!now || now & MOVING) && !select_rate(c, root, next)) return false;
         c->rates[root] = (uint8_t)next;
         return true;
     }
@@ -646,7 +660,7 @@ bool art_clock_rate(struct ArtClocks *c, unsigned clock, uint32_t hz, unsigned l
         for (unsigned v = 0; v < 2; ++v) if (c->added[v] & ~votes_for(c, 0, v)) c->rates[root] |= MOVING;
         return false;
     }
-    if (!select_rate(&c->io[roots[root].block], root, next)) {
+    if (!select_rate(c, root, next)) {
         // The root may use either source now, so both votes must stay.
         c->tried[root] |= (uint8_t)(1u << source);
         c->rates[root] |= MOVING;
