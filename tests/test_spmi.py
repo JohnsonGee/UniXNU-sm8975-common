@@ -1,4 +1,4 @@
-"""Run the PMIC GPIO kit against a simulated SPMI arbiter."""
+"""Run the PMIC GPIO and USB repeater kit against a simulated SPMI arbiter."""
 import itertools
 import unittest
 
@@ -12,10 +12,20 @@ SETTINGS = (MODE, SUPPLY, PULL, LEVEL, BUFFER, ENABLE)
 # Supplies per GPIO subtype.
 SUBTYPES = {0x10: 1, 0x11: 2, 0x12: 2, 0x13: 3, 0x14: 2, 0x15: 3}
 PIN, OTHER, FAR = (3, 9), (5, 10), (41, 8)   # the last one is on bus 1
+STATE, TUNES, CLOCK_FORCED, CLOCK_VALUE = 0x08, range(0x50, 0x5c), 0xe8, 0xed
+REPEATER = 7   # its slave address
+# What the vendor module writes to the repeater before the values of the board:
+# its own table, then four properties of the device tree
+VENDOR = [(0x51, 0xa), (0x54, 3), (0x57, 3), (0x57, 6), (0x53, 4), (0x51, 0xe), (0x54, 4)]
+# The sequences of the device tree, and the one that a host adds to either of them
+DEFAULT = (0, 0xe, 1, 7, 3, 3, 0, 6, 2, 3, 1, 2)
+GLOBAL = (0, 0xe, 4, 7, 3, 1, 3, 5, 2, 1, 3, 2)
+HOST = (0, 0xf, 4, 7, 2, 3, 0, 7, 2, 3, 1, 2)
 
 
 class Gpio:
     """An input with a pull-down unless a test changes it."""
+    settings = SETTINGS
 
     def __init__(self, subtype=0x15):
         self.registers = {4: 0x10, 5: subtype, MODE: 0, SUPPLY: 0, PULL: 4, INPUT: 0, LEVEL: 0, BUFFER: 0, ENABLE: 0x80}
@@ -29,15 +39,59 @@ class Gpio:
         # Special functions follow another signal, which is low here.
         return r[LEVEL] >> 7, r[SUPPLY]
 
+    def load(self, register):
+        return self.registers[register]
+
+    def store(self, register, value):
+        self.registers[register] = value
+        self.pads.append(self.pad())
+
     def set(self, **changes):
         self.registers.update({globals()[k.upper()]: v for k, v in changes.items()})
         self.pads = [self.pad()]
 
 
+class Repeater:
+    """It runs a while after its last tuning value and keeps every setting."""
+    settings = (ENABLE, *TUNES, CLOCK_FORCED, CLOCK_VALUE)
+
+    def __init__(self, arbiter):
+        self.arbiter = arbiter
+        self.registers = dict.fromkeys(self.settings, 0x2a)
+        self.log = []
+        self.warm = 0          # microseconds until it runs, or None for never
+        self.since = self.seen = None
+        self.looks = 0         # reads of its state
+
+    def runs(self):
+        return self.warm is not None and self.since is not None and self.arbiter.time - self.since >= self.warm
+
+    def load(self, register):
+        if register == STATE:
+            if self.seen is not None and self.arbiter.time - self.seen < 2:
+                raise Violation("the state is read without a rest")
+            self.seen = self.arbiter.time
+            self.looks += 1
+            return 0x23 | self.runs() << 7
+        return self.registers[register]
+
+    def store(self, register, value):
+        if register != ENABLE and not self.registers[ENABLE] & 0x80:
+            raise Violation("setting of a repeater that is off")
+        if register in (CLOCK_FORCED, CLOCK_VALUE) and not self.runs():
+            raise Violation("role of a repeater that does not run")
+        if register in TUNES:
+            self.since, self.seen = self.arbiter.time, None
+        self.registers[register] = value
+        self.log.append((register, value))
+
+
 class Arbiter:
     def __init__(self, version=0x80050000):
         self.version = version
+        self.time = 0            # pauses
         self.pins = {PIN: Gpio(), OTHER: Gpio(), FAR: Gpio()}
+        self.repeater = Repeater(self)
         # Channel: slave, peripheral and owner. The first and last entries of a
         # peripheral belong to other processors.
         self.channels = [(0, 1, SECURE), (3, 0x90, SECURE), (3, 0x90, US), (5, 0x91, US), (3, 0x90, SECURE)]
@@ -67,6 +121,7 @@ class Arbiter:
         return self.dead
 
     def tick(self):
+        self.time += 1
         if self.busy and self.delay is not None:
             self.delay -= 1
             if self.delay <= 0:
@@ -128,18 +183,17 @@ class Arbiter:
         operation, register, extra = value >> 27, value >> 4 & 0xff, value & 0x7fff00f
         if operation != (window == "read") or extra:
             raise Violation(f"command {value:#x}")
-        gpio = self.pins[slave, peripheral - 0x87]
+        part = self.repeater if (slave & 31, peripheral) == (REPEATER, 0xfd) else self.pins[slave, peripheral - 0x87]
 
         def fetch():
-            self.result[channel] = gpio.registers[register]
+            self.result[channel] = part.load(register)
 
         def change():
             self.writes += 1
-            if register not in SETTINGS:
+            if register not in part.settings:
                 raise Violation(f"write of register {register:#x}")
             if register != self.stuck:
-                gpio.registers[register] = self.data.get(channel, 0)
-                gpio.pads.append(gpio.pad())
+                part.store(register, self.data.get(channel, 0))
         self.commands += 1
         self.status[window, channel] = 0
         self.busy = (window, channel), fetch if window == "read" else change
@@ -352,6 +406,133 @@ class SpmiTest(Bridge):
                     self.assertEqual(self.call("o", POLLS), [1])
                     self.assertEqual(self.drive(0), 1)
                 self.settled(device, 0)
+
+
+class RepeaterTest(Bridge):
+    source, harness = "ArtPower/Spmi.c", "spmi.c"
+
+    def attach(self, **settings):
+        """One process serves many arbiters. The repeater is on bus 1."""
+        device = Arbiter()
+        device.others = [(REPEATER, 0xfd, SECURE), (REPEATER, 0xfe, US), (REPEATER, 0xfd, US), (REPEATER, 0xfd, SECURE)]
+        for name, value in settings.items():
+            getattr(device, name)
+            setattr(device, name, value)
+        if self.kit:
+            self.device = device
+        else:
+            self.start(device)
+        self.assertEqual(self.call("o", POLLS), [1])
+        return device
+
+    def on(self, tune=DEFAULT, host=0, slave=32 + REPEATER):
+        return self.call("u", slave, host, *tune)[0]
+
+    def settled(self, device, tune=DEFAULT, host=0):
+        self.assertEqual(device.repeater.registers, {ENABLE: 0x80, **dict(zip(TUNES, tune)),
+                                                     CLOCK_FORCED: host << 6, CLOCK_VALUE: host << 6})
+
+    def test_same_result_as_the_vendor(self):
+        """The vendor tunes in up to four passes before it waits. Only the last one leaves a trace."""
+        for first, added, host in ((DEFAULT, None, 0), (GLOBAL, None, 0), (DEFAULT, HOST, 1), (GLOBAL, HOST, 1)):
+            device = self.attach()
+            vendor = {register: 0x2a for register in Repeater.settings}
+            vendor.update([(ENABLE, 0x80), *VENDOR, *zip(TUNES, first), *zip(TUNES, added or first)])
+            vendor.update({CLOCK_FORCED: host << 6, CLOCK_VALUE: host << 6})
+            self.assertEqual(self.on(added or first, host), 1)
+            self.assertEqual(device.repeater.registers, vendor)
+            self.assertEqual([register for register, _ in device.repeater.log], list(Repeater.settings))
+
+    def test_roles(self):
+        device = self.attach()
+        for tune, host in ((DEFAULT, 0), (HOST, 1), (HOST, 1), (GLOBAL, 0)):
+            self.assertEqual(self.on(tune, host), 1)
+            self.settled(device, tune, host)
+
+    def test_other_owners_and_addresses(self):
+        ours, theirs = (REPEATER, 0xfd, US), (REPEATER, 0xfd, SECURE)
+        for others in ([theirs], [(REPEATER, 0xfc, US), (6, 0xfd, US), (23, 0xfd, US)], []):
+            device = self.attach(others=others, channels=[ours])
+            self.assertEqual((self.on(), device.commands), (0, 0))
+            self.assertEqual(self.on(slave=REPEATER), 1)
+            self.settled(device)
+        # The last address of the last bus
+        device = self.attach(others=[(31, 0xfd, SECURE)])
+        self.assertEqual((self.on(slave=63), device.commands), (0, 0))
+        # There is no third bus.
+        device = self.attach()
+        for slave in (64, 64 + REPEATER, 255):
+            accesses = device.accesses
+            self.assertEqual((self.on(slave=slave), device.accesses), (0, accesses))
+
+    def test_wait(self):
+        for warm in range(26):
+            device = self.attach()
+            device.repeater.warm = warm
+            self.assertEqual(self.on(), 1)
+            self.settled(device)
+            self.assertLessEqual(device.time, warm + 5)
+        device = self.attach()
+        device.repeater.warm = None
+        self.assertEqual(self.on(), 0)
+        self.assertEqual((device.time, device.repeater.looks), (25, 6))
+        self.assertEqual(device.repeater.log[-1][0], TUNES[-1])
+        device.repeater.warm = 3
+        self.assertEqual(self.on(), 1)
+        self.settled(device)
+
+    def test_refused_settings(self):
+        for register in Repeater.settings:
+            device = self.attach(stuck=register)
+            self.assertEqual(self.on(), 0)
+            device.stuck = None
+            self.assertEqual(self.on(), 1)
+            self.settled(device)
+
+    def test_error_status(self):
+        device = self.attach()
+        self.assertEqual(self.on(), 1)
+        total = device.commands
+        self.assertEqual(total, 2*len(Repeater.settings) + 1)
+        for number in range(1, total + 1):
+            device = self.attach(errors={number: DONE | 2})
+            self.assertEqual((self.on(), device.commands), (0, number))
+            self.assertEqual(self.on(), 1)
+            self.settled(device)
+
+    def test_lost_commands(self):
+        for number in range(1, 2*len(Repeater.settings) + 2):
+            device = self.attach()
+            original = device.write
+
+            def lost(offset, value, device=device, original=original, number=number):
+                device.delay = None if device.commands + 1 >= number else 0
+                original(offset, value)
+            device.write = lost
+            # Nothing else is sent until the command finishes.
+            self.assertEqual((self.on(), self.on(), device.commands), (0, 0, number))
+            device.write, device.delay = original, 0
+            device.finish()
+            self.assertEqual(self.on(), 1)
+            self.settled(device)
+
+    def test_every_access_can_fail(self):
+        device = self.attach()
+        first = device.accesses
+        self.assertEqual(self.on(), 1)
+        total = device.accesses
+        for stays in (False, True):
+            for number in range(first + 1, total + 1):
+                device = self.attach()
+                device.fault, device.stays_dead = number, stays
+                if self.on():
+                    self.assertFalse(stays)
+                    self.settled(device)
+                device.dead, device.fault = False, None
+                if device.unsent:
+                    self.assertEqual((self.on(), self.call("o", POLLS)), (0, [1]))
+                self.assertEqual(self.on(), 1)
+                self.settled(device)
 
 
 if __name__ == "__main__":

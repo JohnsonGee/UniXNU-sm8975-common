@@ -39,8 +39,11 @@ bool art_spmi_open(struct ArtSpmi *spmi, const struct ArtIo *io);
 bool art_pmic_pin_drive(struct ArtSpmi *spmi, const struct ArtPmicPin *pin, bool high);
 
 // Start the eUSB2 repeater of a PMIC after its rails and before the PHY of the
-// SoC. The board supplies all tuning registers in order. True means that the
-// settings were read back and the repeater runs. It stops with its rails.
+// SoC. slave is its address as above. tune holds the registers 0x50 to 0x5b in
+// that order, for the role that host selects. Nothing is written unless the
+// application processor owns the repeater. True means that it runs and every
+// setting was read back. After a failure call it again or turn the rails off,
+// which is also the only way to stop it.
 bool art_usb_repeater_on(struct ArtSpmi *spmi, uint8_t slave, const uint8_t tune[ART_USB_TUNES], bool host);
 
 #ifdef __cplusplus
