@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // The UFS host controller and its PHY, for a board that polls one request list.
 #pragma once
 #include "ArtCore/Io.h"

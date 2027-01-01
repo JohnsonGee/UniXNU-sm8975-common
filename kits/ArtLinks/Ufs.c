@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 #include "ArtLinks/Ufs.h"
 
 // QMP PHY. The registers of lane 1 follow those of lane 0.

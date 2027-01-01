@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // The USB controller in the device role, its two PHYs and the Qualcomm glue.
 // The repeater between the eUSB2 PHY and the connector is in Spmi.h.
 #pragma once

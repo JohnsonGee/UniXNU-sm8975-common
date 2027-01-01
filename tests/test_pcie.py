@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
 """Run the PCIe kit against a simulated root port with its PHY and the devices behind it."""
 import copy
 import hashlib

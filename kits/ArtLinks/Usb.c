@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 #include "ArtLinks/Usb.h"
 
 // Both single registers of the embedded debugger use bit 0.

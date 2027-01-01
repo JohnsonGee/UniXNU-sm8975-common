@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
 """Run the UFS kit against a simulated PHY, host controller and link."""
 import hashlib
 import os

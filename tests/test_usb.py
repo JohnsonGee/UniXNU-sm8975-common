@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
 """Run the USB kit against a simulated controller, its PHYs and the embedded debugger."""
 import hashlib
 import unittest

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // PCIe root port 0 with its two lane PHY: link, configuration space, one memory
 // window and a polled MSI receiver. The link is kept out of L1.
 #pragma once
