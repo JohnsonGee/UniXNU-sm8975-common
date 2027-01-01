@@ -26,7 +26,8 @@ enum {
 // Registers of an eUSB2 repeater.
 enum {
     REPEATER = 0xfd, STATE = 0x08, RUNNING = 1 << 7, TUNE = 0x50,
-    CLOCK_FORCED = 0xe8, CLOCK_VALUE = 0xed, CLOCK_ON = 1 << 6
+    CLOCK_FORCED = 0xe8, CLOCK_VALUE = 0xed, CLOCK_ON = 1 << 6,
+    READY_US = 25, READ_EVERY_US = 5
 };
 
 // Zero means that the last command is still running.
@@ -48,8 +49,9 @@ static bool load(struct ArtSpmi *s, uint32_t channel, uint32_t at, uint8_t *valu
 {
     const uint32_t observer = OBSERVERS + OBSERVER_BYTES*channel;
     if (!command(s, observer, READ | at << 4)) return false;
-    *value = (uint8_t)art_get(&s->io, observer + READ_DATA);
-    return true;
+    const uint32_t data = art_get(&s->io, observer + READ_DATA);
+    *value = (uint8_t)data;
+    return data != UINT32_MAX;
 }
 
 static bool store(struct ArtSpmi *s, uint32_t channel, uint32_t at, uint8_t value)
@@ -120,6 +122,18 @@ bool art_pmic_pin_drive(struct ArtSpmi *s, const struct ArtPmicPin *p, bool high
            store(s, channel, ENABLE, ENABLED) && store(s, channel, PULL, PULL_NONE);
 }
 
+// Each read is a transfer on a bus that others share, so they are spaced out.
+static bool ready(struct ArtSpmi *s, uint32_t channel)
+{
+    for (unsigned waited = 0;; waited += READ_EVERY_US) {
+        uint8_t state;
+        if (!load(s, channel, STATE, &state)) return false;
+        if (state & RUNNING) return true;
+        if (waited == READY_US) return false;
+        for (unsigned i = 0; i < READ_EVERY_US; ++i) s->io.pause(s->io.context);
+    }
+}
+
 bool art_usb_repeater_on(struct ArtSpmi *s, uint8_t slave, const uint8_t tune[ART_USB_TUNES], bool host)
 {
     uint32_t channel;
@@ -127,13 +141,8 @@ bool art_usb_repeater_on(struct ArtSpmi *s, uint8_t slave, const uint8_t tune[AR
         !find(s, (uint32_t)slave << 8 | REPEATER, &channel) || !store(s, channel, ENABLE, ENABLED)) return false;
     for (unsigned i = 0; i < ART_USB_TUNES; ++i)
         if (!store(s, channel, TUNE + i, tune[i])) return false;
-    uint8_t state = 0;
-    for (uint32_t i = 0;; ++i) {
-        if (!load(s, channel, STATE, &state)) return false;
-        if (state & RUNNING) break;
-        if (i == s->io.polls) return false;
-        s->io.pause(s->io.context);
-    }
-    // A host keeps the clock on because the bus can sleep while the repeater does.
-    return store(s, channel, CLOCK_FORCED, host ? CLOCK_ON : 0) && store(s, channel, CLOCK_VALUE, host ? CLOCK_ON : 0);
+    // A host forces the 19.2 MHz clock on. A device clears that again because the
+    // repeater has no reset and its rails may have stayed on.
+    const uint8_t clock = host ? CLOCK_ON : 0;
+    return ready(s, channel) && store(s, channel, CLOCK_FORCED, clock) && store(s, channel, CLOCK_VALUE, clock);
 }

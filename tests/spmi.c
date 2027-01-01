@@ -21,6 +21,11 @@ static void arguments(void)
     static const struct ArtPmicPin bad[] = {{64, 9, 2, 1}, {3, 0, 2, 1}, {3, 19, 2, 1}, {3, 9, 2, 0}, {3, 9, 2, 4}};
     for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); ++i) require(!art_pmic_pin_drive(&spmi, &bad[i], true));
     require(!art_pmic_pin_drive(&spmi, 0, true));
+    static const uint8_t tune[ART_USB_TUNES] = {0};
+    require(!art_usb_repeater_on(0, 39, tune, false) && !art_usb_repeater_on(&spmi, 39, 0, false));
+    require(!art_usb_repeater_on(&spmi, 64, tune, false));
+    spmi.channels = 0;
+    require(!art_usb_repeater_on(&spmi, 7, tune, false));
 }
 
 int main(void)
@@ -41,6 +46,11 @@ int main(void)
             pin.supply = (uint8_t)number();
             pin.strength = (uint8_t)number();
             ok = art_pmic_pin_drive(&spmi, &pin, number());
+        } else if (op == 'u') {
+            const bool host = number();
+            uint8_t tune[ART_USB_TUNES];
+            for (unsigned i = 0; i < ART_USB_TUNES; ++i) tune[i] = (uint8_t)number();
+            ok = art_usb_repeater_on(&spmi, (uint8_t)first, tune, host);
         } else {
             abort();
         }
