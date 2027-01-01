@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // RAW capture to memory through the receiver CSID-lite 0 and write master 0 of
 // IFE-lite 0. The owner polls.
 #pragma once

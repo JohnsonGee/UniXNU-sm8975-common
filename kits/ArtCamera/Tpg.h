@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // Test generator 13, which replaces a camera in front of the receiver.
 #pragma once
 #include "ArtCamera/Csi.h"

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
 """Run the camera PHY kit against a simulated PHY and the switch of the always-on path."""
 import hashlib
 import itertools

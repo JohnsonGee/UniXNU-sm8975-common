@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 // RAW images of a camera or the test generator and the way they reach the
 // receiver.
 #pragma once

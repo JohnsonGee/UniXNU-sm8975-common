@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2027, JohnsonGee
+
 #include "ArtCamera/Csiphy.h"
 
 // CSI PHY 2.5.0. PHYs 1 and 3 are revision 2.5.0-1.

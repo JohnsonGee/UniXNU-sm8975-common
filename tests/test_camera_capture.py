@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2027, JohnsonGee
+
 """Run the camera capture kit against a simulated receiver, write master and test generator."""
 import itertools
 import random
