@@ -75,17 +75,19 @@ bool art_clocks_open(struct ArtClocks *clocks, const struct ArtIo io[ART_BLOCKS]
 bool art_clocks_start(struct ArtClocks *clocks, unsigned block);
 
 // Domains and clocks are counted. Only the last user turns them off and only
-// users of this owner can. If turning on fails, nothing stays on. If turning off
-// fails, only turning off again is allowed.
+// users of this owner can. If turning on fails, nothing stays on, except when the
+// registers stop answering. Turn it on and off again then. If turning off fails,
+// only turning off again is allowed.
 bool art_domain_on(struct ArtClocks *clocks, unsigned domain);
 bool art_domain_off(struct ArtClocks *clocks, unsigned domain);
 
 // Select one of the listed rates for a clock and all others with the same root.
 // level is the lowest level that is voted for on CX, MX and, for video and
-// camera, MMCX and MXC. A rate that needs more is refused. Clocks with a root
-// cannot be turned on before this. Turning off the last of them forgets the rate.
-// After false the root of a video, GPU or camera clock can be anywhere between
-// two sources and its PLL can run. Ask again or forget the rate.
+// camera, MMCX and MXC. A rate that needs more is refused and changes nothing.
+// Clocks with a root cannot be turned on before this. Turning off the last of them
+// forgets the rate. Any other failure can leave the root between two sources, and
+// its PLL at either rate or stopped. Then no clock of this root can be turned on
+// until a rate is set. Ask again, also for the old rate, or forget it.
 bool art_clock_rate(struct ArtClocks *clocks, unsigned clock, uint32_t hz, unsigned level);
 
 // Give up a rate that no clock uses, such as after one of its clocks failed to

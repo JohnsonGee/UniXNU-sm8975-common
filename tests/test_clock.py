@@ -1116,6 +1116,28 @@ class Clock(Bridge):
         self.assertEqual((self.off("CAMNOC_RT_AXI"), self.forget("CAM_TOP_AHB")), (1, 1))
         self.check_sources()
 
+    def test_running_pll_that_was_not_set(self):
+        """A PLL of the firmware keeps its rate if the first root fails, which the next one must notice."""
+        base, access, failed = PLLS["CAM_PLL0"], 0, 0
+        while True:
+            access += 1
+            device = self.attach()
+            device.store.update({base: OFF | 5, base + 4: 1, base + 0x10: 0x44440019, base + 0x14: 0xb000,
+                                 base + 0x18: 7, base + 0x1c: 2, base + 0x20: 0xa5c400e7, base + 0x24: 0x0a8060e0,
+                                 base + 0x28: 0xf51dea20})
+            device.factors["CAM_PLL0"] = 0x19, 0xb000
+            device.fail_at = device.accesses + access
+            ok = self.rate("CAM_TOP_AHB", 80000000, 64)
+            if not device.dead:
+                break
+            failed += not ok
+            device.fail_at, device.dead = None, False
+            self.assertEqual((self.rate("CAMNOC_RT_AXI", 400000000, 64), self.on("CAMNOC_RT_AXI")), (1, 1))
+            self.assertEqual(device.root("CAM_NOC"), 400000000)
+            self.assertEqual((self.off("CAMNOC_RT_AXI"), self.forget("CAM_TOP_AHB")), (1, 1))
+            self.check_sources()
+        self.assertGreater(failed, 10)
+
     def test_factors_that_are_not_taken(self):
         device = self.attach()
         self.assertEqual((self.rate("CAM_TOP_AHB", 80000000, 64), self.forget("CAM_TOP_AHB")), (1, 1))
@@ -1153,6 +1175,94 @@ class Clock(Bridge):
         device.stuck = {"VIDEO_CTL"}
         self.assertEqual((self.rate("VIDEO_CTL", 360000000), self.on("VIDEO_CTL"), device.get(0x20f0004)), (0, 0, 1))
         self.assertEqual((self.forget("VIDEO_CTL"), device.get(0x20f0004)), (1, 0))
+
+    def test_rates_are_true_after_faults(self):
+        """Success means the right rate, whatever failed before."""
+        rng = random.Random(3)
+        used = ["UFS_AXI", "UFS_AGGRE", "UFS_ICE", "GPU_HUB", "GPU_GMU", "VIDEO_CTL", "VIDEO_CTL_FREERUN",
+                "CAM_TOP_AHB", "CAM_IFE_LITE_AHB", "CAMNOC_RT_AXI", "CAM_CSIPHY2", "CAM_CSI2PHYTIMER"]
+        device = self.attach()
+        rates, failures = {}, 0
+        for _ in range(1500):
+            name, action = rng.choice(used), rng.choice((self.rate, self.rate, self.on, self.off, self.forget))
+            root = CLOCKS[name][3]
+            fault = rng.randrange(4)
+            if fault == 1:
+                device.fail_at = device.accesses + rng.randrange(1, 40)
+            elif fault == 2:
+                device.stuck = {rng.choice((root, name, *ROOTS[root][1].values()))}
+            hz = rng.choice(list(RATES[root]))
+            ok = action(name, hz) if action == self.rate else action(name)
+            died, device.fail_at, device.dead, device.stuck = device.dead, None, False, set()
+            failures += not ok
+            if died and not ok and action == self.on:
+                # The clock may be on.
+                self.assertEqual((self.on(name), self.off(name)), (1, 1))
+            if ok and action == self.rate:
+                rates[root] = hz
+            if ok and action in (self.rate, self.on):
+                self.assertAlmostEqual(device.root(root), rates[root], delta=600, msg=(name, hz))
+                self.assertTrue(action == self.rate or device.enabled(name))
+        self.assertGreater(failures, 250)
+        for name in used:
+            while self.off(name):
+                pass
+            self.forget(name)
+        self.assertFalse([n for n in used if device.enabled(n) and "stays" not in CLOCKS[n][4]])
+        for base in PLLS.values():
+            self.assertEqual((device.get(base) & 1, device.get(base + 4)), (0, 0))
+
+    def test_rate_that_did_not_change(self):
+        """The old rate must be set again after a new one failed half way."""
+        for name, other, old, new in (("UFS_AXI", "UFS_AGGRE", 450000000, 100000000),
+                                      ("GPU_HUB", "GPU_MXG_AHB", 400000000, 150000000),
+                                      ("VIDEO_CTL", "VIDEO_CTL_FREERUN", 360000000, 430000000)):
+            root, access, kept = CLOCKS[name][3], 0, []
+            while True:
+                access += 1
+                device = self.attach()
+                self.assertEqual((self.rate(name, old), self.on(name)), (1, 1))
+                device.fail_at = device.accesses + access
+                ok = self.rate(name, new)
+                if not device.dead:
+                    break
+                device.fail_at, device.dead = None, False
+                if not ok:
+                    kept.append(self.on(other))
+                    self.assertTrue(not kept[-1] or abs(device.root(root) - old) < 600)
+                self.assertEqual(self.rate(name, old), 1)
+                self.assertAlmostEqual(device.root(root), old, delta=600)
+                self.assertEqual((self.on(other), self.off(name)), (1, 1))
+            self.assertEqual(set(kept), {0, 1})
+        # Its source must also survive the next vote.
+        device = self.attach()
+        self.assertEqual((self.rate("UFS_AXI", 225000000), self.on("UFS_AXI")), (1, 1))
+        device.stuck = {"UFS_AXI"}
+        self.assertEqual(self.rate("UFS_AXI", 100000000), 0)
+        self.assertEqual((self.rate("UFS_ICE", 100000000), self.forget("UFS_ICE")), (1, 1))
+        self.assertEqual(device.root("UFS_AXI"), 225000000)
+
+    def test_source_that_did_not_stop(self):
+        """Its rate is gone for the other clocks of the root, too."""
+        for name, other, hz in (("UFS_AXI", "UFS_AGGRE", 450000000), ("VIDEO_CTL", "VIDEO_CTL_FREERUN", 360000000),
+                                ("CAM_TOP_AHB", "CAM_IFE_LITE_AHB", 80000000)):
+            root, access = CLOCKS[name][3], 0
+            while True:
+                access += 1
+                device = self.attach()
+                self.assertEqual((self.rate(name, hz), self.on(name)), (1, 1))
+                device.fail_at = device.accesses + access
+                ok = self.off(name)
+                if not device.dead:
+                    break
+                device.fail_at, device.dead = None, False
+                if not ok and not device.root(root):
+                    self.assertEqual(self.on(other), 0)
+                self.assertEqual((self.rate(other, hz), self.on(other)), (1, 1))
+                self.assertAlmostEqual(device.root(root), hz, delta=600)
+                self.assertEqual((self.on(name), self.off(name)), (int(ok), 1))
+                self.assertEqual(self.off(other), 1)
+            self.assertGreater(access, 5)
 
     def test_camera_domains_in_order(self):
         device = self.attach()
