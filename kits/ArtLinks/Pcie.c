@@ -254,16 +254,22 @@ static bool set_up_gen3(const struct ArtIo *io)
     return !equalization || (lock(io, false) && art_set(io, equalization + PRESETS, 0x55555555) && lock(io, true));
 }
 
-// Zero while the link is down or still changes its speed
+// Zero while the link is down. A working link may train again at any time and stays up meanwhile.
 static uint32_t link_state(const struct ArtPcie *p)
 {
     const uint32_t physical = art_get(&p->on.port, CONTROLLER_STATUS);
     if (physical == UINT32_MAX || !(physical & PHYSICAL_UP)) return 0;
     const uint32_t link = art_get(&p->on.port, LINK);
-    return link != UINT32_MAX && (link & (LINK_ACTIVE | LINK_TRAINING)) == LINK_ACTIVE ? link : 0;
+    return link != UINT32_MAX && link & LINK_ACTIVE ? link : 0;
 }
 
 static bool link_up(const struct ArtPcie *p) { return link_state(p); }
+
+static bool link_trained(const struct ArtPcie *p)
+{
+    const uint32_t link = link_state(p);
+    return link && !(link & LINK_TRAINING);
+}
 
 static bool at_rest(uint32_t status) { return (status & 7 << 7) == 3 << 7; }
 
@@ -305,7 +311,7 @@ static bool train(const struct ArtPcie *p, uint8_t speed)
     // Requests of 4096 bytes
     return control(io, LINK_TARGET, 0xf, speed < fastest ? speed : fastest) &&
            control(io, DEVICE_CONTROL, 7 << 12, 5 << 12) &&
-           art_change(&p->on.parf, TRAINING_CONTROL, TRAIN, TRAIN) && settle(p, link_up) &&
+           art_change(&p->on.parf, TRAINING_CONTROL, TRAIN, TRAIN) && settle(p, link_trained) &&
            apply(io, port_linked, COUNT(port_linked)) && control(io, DEVICE_CONTROL, 0xf, 0xf);
 }
 
@@ -485,7 +491,9 @@ static bool stop_phy(const struct ArtIo *io)
 
 static bool park(const struct ArtIo *io)
 {
-    return art_change(io, PHY_CONTROL, PHY_PARKED, PHY_PARKED) && art_change(io, OPTIONS, 1, 1);
+    // Preparing refuses a port that somebody else left training. Its link may still be up.
+    return art_reaches(io, TRAINING_CONTROL, TRAIN, 0) &&
+           art_change(io, PHY_CONTROL, PHY_PARKED, PHY_PARKED) && art_change(io, OPTIONS, 1, 1);
 }
 
 // Goes back step by step, so that another call continues after a failure. The

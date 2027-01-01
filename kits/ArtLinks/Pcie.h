@@ -1,5 +1,5 @@
 // PCIe root port 0 with its two lane PHY: link, configuration space, one memory
-// window and a polled MSI receiver. Low power link states are never entered.
+// window and a polled MSI receiver. The link is kept out of L1.
 #pragma once
 #include "ArtCore/Io.h"
 
@@ -63,7 +63,7 @@ bool art_pcie_open(struct ArtPcie *pcie, const struct ArtPcieAccess *access);
 bool art_pcie_prepare(struct ArtPcie *pcie);
 
 // Load the PHY. Afterwards the owner feeds the pipe clock from the PHY and turns
-// on both pipe clocks. Then start the PHY, which waits for it to get ready.
+// on both pipe clocks. Then start the PHY and wait up to 11 ms until it is ready.
 bool art_pcie_phy_load(struct ArtPcie *pcie);
 bool art_pcie_phy_start(struct ArtPcie *pcie);
 
@@ -72,10 +72,10 @@ bool art_pcie_phy_start(struct ArtPcie *pcie);
 // until the supplies were stable for 100 ms, releases PERST and waits 1 ms.
 bool art_pcie_port(struct ArtPcie *pcie);
 
-// Train the link up to a speed from 1 to 3 and report the result. A slower or
-// narrower link is a success, so look at it. The report is filled in after a
-// failed training too. Afterwards wait 100 ms before the first access to the
-// configuration space.
+// Train the link up to a speed from 1 to 3 for at most 105 ms and report the
+// result. A slower or narrower link is a success, so look at it. The report is
+// filled in after a failed training too. Afterwards wait 100 ms before the first
+// access to the configuration space. The speed may still change in that time.
 bool art_pcie_train(struct ArtPcie *pcie, uint8_t speed, struct ArtPcieLink *link);
 
 // Give each listed device its stream and open the configuration space. List
@@ -83,7 +83,8 @@ bool art_pcie_train(struct ArtPcie *pcie, uint8_t speed, struct ArtPcieLink *lin
 // configure the SMMU for the streams before DMA.
 bool art_pcie_route(struct ArtPcie *pcie, const struct ArtPcieStream *streams, unsigned count);
 
-// The link as it is now. False means that it is down. Accepted after training.
+// The link as it is now. False means that it is down. A link that trains again
+// is not down. Accepted after training.
 bool art_pcie_link(const struct ArtPcie *pcie, struct ArtPcieLink *link);
 
 // Access a word of the configuration space of a device behind the port, which
@@ -111,16 +112,18 @@ bool art_pcie_msi_take(const struct ArtPcie *pcie, uint32_t *arrived);
 
 // Tell the device that its power goes off and wait until the link rests. The
 // vendor does this before an orderly end, so let the device sleep (D3) and call
-// it while PERST is still high. Only stopping is accepted afterwards, also after
-// a failure, which means that the link did not rest within 100 ms.
+// it while PERST is still high. Only stopping is accepted afterwards. False means
+// that the link was down already or did not rest within 100 ms.
 bool art_pcie_turn_off(struct ArtPcie *pcie);
 
 // Take the link down and turn the PHY off. Assert PERST first and keep all clocks
-// on. True means that no more DMA can happen. Then the owner feeds the pipe clock
-// from the crystal and turns the clocks off. Turning on starts again with the
-// resets and art_pcie_prepare. After a failure devices may still reach memory.
-// Call this again, or turn off the pipe clocks, hold both resets and open the
-// port again. A reset with the link up and its clocks on can crash the SoC.
+// on. True means that no more DMA can happen, unless nothing was prepared, when
+// this touches no register. Then the owner feeds the pipe clock from the crystal
+// and turns the clocks off. Turning on starts again with the resets and
+// art_pcie_prepare. After a failure, such as a link that stays up for 105 ms or
+// that somebody else started, devices may still reach memory. Call this again, or
+// turn off the pipe clocks, hold both resets and open the port again. A reset with
+// the link up and its clocks on can crash the SoC.
 bool art_pcie_stop(struct ArtPcie *pcie);
 
 #ifdef __cplusplus

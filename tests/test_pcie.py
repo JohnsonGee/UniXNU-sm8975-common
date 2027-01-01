@@ -1,6 +1,7 @@
 """Run the PCIe kit against a simulated root port with its PHY and the devices behind it."""
 import copy
 import hashlib
+import itertools
 import random
 import unittest
 
@@ -78,6 +79,7 @@ class Hardware:
         self.bad_at = ()
         self.lost = None         # address of a write that got lost alone
         self.misleading = False  # the status says that the link rests
+        self.restless = False    # the working link trains again at every other look
         self.whole = True        # death takes all blocks, not only the one in use
         self.dead = set()
         self.ghosts = set()      # registers whose last value in this call came from a dead block
@@ -90,9 +92,10 @@ class Hardware:
     def reset(self):
         """What the owner does before preparing: hold PERST and pulse the resets of the port and the PHY."""
         noise = self.random.getrandbits
-        self.pipe = self.released = self.checked = self.dropped = False
+        self.pipe = self.released = self.checked = self.dropped = self.again = False
         self.started = self.training = self.told = None
         self.held = -1 << 40                              # when PERST was asserted
+        self.lost_requests = 0                            # since the last look at the link
         # Every owned bit starts wrong, and a whole register may even start with all ones.
         self.store = {PARF + at: noise(32) & ~mask | ~value & mask for at, (mask, value) in WRAPPER.items()}
         for at in (*FEATURES[31], *FEATURES[30], *range(0x2000, 0x2400, 4)):
@@ -103,8 +106,8 @@ class Hardware:
         wanted = {**GEN3, **AFTER_TRAINING, **BEFORE_TRAINING}
         self.store |= {PORT + at: noise(32) & ~mask | ~wanted.get(at, (0, 0))[1] & mask for at, mask in OWNED.items()}
         self.store |= {PORT + 0x4: 0xffff7ff9, PORT + 0x78: 0xffffaff0, PORT + 0xa0: 0xffff7ff0,
-                       PORT + 0x20: 0x00010001, PORT + 0x828: 0, PORT + 0x82c: noise(31), PORT + 0x830: 0,
-                       self.presets: noise(32)}
+                       PORT + 0x20: 0x00010001, PORT + 0x8bc: noise(31) << 1, PORT + 0x828: 0,
+                       PORT + 0x82c: noise(31), PORT + 0x830: 0, self.presets: noise(32)}
         for region in range(3):
             for field in (0, 4, 8, 0xc, 0x10, 0x14, 0x18):
                 self.store[TRANSLATION + 0x200*region + field] = noise(31) | 1 << 31
@@ -158,9 +161,10 @@ class Hardware:
             self.demand_port()
         if address == PORT + 0x80:
             settled = self.link(self.settled_us)
-            self.checked = self.up() and settled
+            again = self.checked and self.restless and not self.again
+            self.checked, self.again, self.lost_requests = self.up() and settled, again, 0
             speed = min(self.speed, self.store[PORT + 0xa0] & 0xf, self.fastest) if settled else 1
-            return 0x1040 | (speed | self.lanes << 4 | (not settled) << 11 | self.up() << 13) << 16
+            return 0x1040 | (speed | self.lanes << 4 | (again or not settled) << 11 | self.up() << 13) << 16
         known = {PARF + 0x28: 0xfffff87f | (self.rests() or self.misleading) * 3 << 7,
                  PARF + 0x170: self.revision, PARF + 0x640: self.features << 30 | 0x155,
                  PORT: self.identity, PORT + 0x70: self.express, PORT + 0x7c: 0x0047b820 | self.fastest,
@@ -291,6 +295,8 @@ class Hardware:
             raise Violation(f"write to {at:#x} of the port")
         if (at == 0x8 or address == self.presets) and not self.store[PORT + 0x8bc] & 1:
             raise Violation(f"{at:#x} is locked")
+        if at in (0x70c, 0xb40, 0x3c) and not self.up():
+            raise Violation(f"{at:#x} comes after the training")
         if at in STATUS_ABOVE:
             if value >> 16:
                 raise Violation("lost status bits")
@@ -344,7 +350,12 @@ class Hardware:
             raise Violation("wrong configuration translation")
         if device >> 8 == 1 and device & 0xf8:
             raise Violation("alias of the device on the link")
-        return self.devices.get(device) if self.up() else None
+        if self.up():
+            return self.devices.get(device)
+        self.lost_requests += 1
+        if self.lost_requests > 2:
+            raise Violation("too many requests to a link that is down")
+        return None
 
     def stream(self, device):
         """The stream of a request, or None if the table does not know the device."""
@@ -446,11 +457,10 @@ class Pcie(Bridge):
         self.halt(device)
         self.assertEqual(device.store[PORT + 4] & (MEMORY | MASTER), 0)
 
-    def phases(self):
+    def phases(self, names="plsbtrRWwdmkqxq", features=3):
         """Every call, with a copy of the device from before it and one from after it."""
-        device = self.connect(revision=0x1460, features=3)
+        device = self.connect(revision=0x1460, features=features)
         # Stopping comes twice, with the link up and at rest.
-        names = "plsbtrRWwdmkqxq"
         for i, name in enumerate(names):
             self.call("K")
             before = copy.deepcopy(device)
@@ -502,6 +512,11 @@ class Pcie(Bridge):
                 self.works(self.connect(seed=seed, features=features, revision=0x1470 - seed % 2 * 0x10))
         for revision in (0x146f, 0x1470):
             self.works(self.connect(revision=revision))
+        # A link that trains again is not down.
+        self.works(self.connect(restless=True))
+        for steps in ("plsbtr", "plsbtri"):
+            self.bring(steps, restless=True)
+            self.assertTrue(self.step("x"))
 
     def test_order(self):
         device = self.connect()
@@ -565,14 +580,14 @@ class Pcie(Bridge):
         # The PHY reports nothing useful before its first millisecond is over.
         self.works(self.connect(phy_us=1000))
         in_time, late = 21*ROUND, 21*ROUND + 1
-        for times, state in (((in_time, in_time, in_time), SETTLED), ((late, late, late), 3),
-                             ((7000, late, late), 0xd), ((7000, 12000, late), SETTLED),
-                             ((late, 7000, 9000), SETTLED)):
+        # The fourth one is up and still trains.
+        for times, expected in (((in_time, in_time, in_time), [1, 3, 2, SETTLED]), ((late, late, late), [0, 0, 0, 3]),
+                                ((7000, late, late), [0, 0, 0, 0xd]), ((7000, 12000, late), [0, 1, 2, SETTLED]),
+                                ((late, 7000, 9000), [0, 0, 0, SETTLED])):
             device = self.bring("plsb", physical_us=times[0], data_us=times[1], settled_us=times[2])
             device.release()
-            result = self.call("t", 3, 1)
-            self.assertEqual(result, [1, 3, 2, state] if late not in times else [0, 0, 0, state])
-            if not result[0]:
+            self.assertEqual(self.call("t", 3, 1), expected)
+            if not expected[0]:
                 self.recovers(device, "t")
                 device.physical_us, device.data_us, device.settled_us = 1, 2, 3
                 self.works(device)
@@ -655,7 +670,8 @@ class Pcie(Bridge):
 
     def test_single_bad_accesses(self):
         """One read returns all ones or one write gets lost."""
-        for name, before, clean in self.phases():
+        # Without the optional masks a lost look at their feature bits must not write them.
+        for name, before, clean in itertools.chain(self.phases(), self.phases("p", 0)):
             for number in self.moments(name, clean):
                 device = self.again(before, bad_at=(number,))
                 if not self.step(name):
@@ -705,6 +721,9 @@ class Pcie(Bridge):
                 device.store[register] |= 1 << bit
                 del device.writes[:]
                 self.assertFalse(self.step("l" if steps else "p"))
+                if not steps:
+                    # Its link may be up, and nothing here could take it down.
+                    self.assertFalse(self.step("q"))
                 self.assertEqual(device.writes, [])
                 self.assertTrue(self.call("o", POLLS)[0])
                 self.works(device)
