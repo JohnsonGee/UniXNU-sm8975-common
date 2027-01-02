@@ -236,6 +236,29 @@ class SensorTest(Bridge):
         self.assertEqual(self.pump()[0], [(10, (1, 2)), (1, (11, 12)), (513, (11, 12))])
         self.assertEqual((self.accel.rate, other.rate, self.info(ACCEL)["name"]), (None, 100.0, "bmi"))
 
+    def test_any(self):
+        """Two chips offer a type and neither is the default. The first one stays until it is gone."""
+        first, second = Sensor("light_back", (11, 12), name="one"), Sensor("light_back", (13, 14), name="two")
+        self.hub.sensors += first, second
+        self.hub.no_default = "light_back",
+        for wanted in False, True:
+            self.assertEqual(self.open("accel", "light_back"), 1)
+            self.assertEqual(self.call("a", 1) if wanted else [1], [1])
+            self.assertEqual(self.call("a", 2), [0])
+            self.set(1, 50000)
+            self.call("c")
+            self.pump()
+            self.assertEqual((self.info(1)["ready"], self.info(1)["name"]), (1, "one") if wanted else (0, ""))
+        self.assertEqual((self.call("a", 0), first.rate, second.rate), ([0], 50.0, None))
+        self.assertEqual(self.read(self.hub.found("light_back", [(13, 14)]))[0], NOTHING)
+        self.assertEqual((self.pump()[0], self.errors()), ([], (0, 0)))
+        first.available = False
+        self.read(self.hub.describe(first))
+        self.assertEqual(self.info(1)["ready"], 0)
+        self.assertEqual(self.read(self.hub.found("light_back"))[:2], (CHANGED, 1))
+        self.pump()
+        self.assertEqual((self.info(1)["name"], first.rate, second.rate), ("two", None, 50.0))
+
     def test_unavailable(self):
         self.connect()
         self.set(ACCEL, 100000)

@@ -130,13 +130,15 @@ class Hub:
         self.refuse = {}        # what: how often a request is refused
         self.ignore = {}        # the same without an answer
         self.silent = set()     # requests that are answered but have no effect
+        self.no_default = ()    # types without a default sensor
 
     def find(self, pair):
         return next((sensor for sensor in self.sensors if sensor.pair == pair), None)
 
     def found(self, kind, pairs=None):
         if pairs is None:
-            pairs = [sensor.pair for sensor in self.sensors if sensor.kind == kind and sensor.available][:1]
+            pairs = [sensor.pair for sensor in self.sensors if sensor.kind == kind and sensor.available]
+            pairs = pairs if kind in self.no_default else pairs[:1]
         return report(FINDER, event(FOUND, self.ticks, field(1, kind) + b"".join(
             field(2, identifier(pair)) for pair in pairs)))
 
@@ -181,10 +183,11 @@ class Hub:
             if what != FIND:
                 raise Violation("only the finder finds")
             ask = record(payload, kind=(1, 2), later=(2, 0), one=(3, 0))
-            if (ask["later"], ask["one"]) != (1, 1):
+            kind = ask["kind"].decode()
+            if (ask["later"], ask["one"]) not in ((1, 1), (1, int(kind not in self.no_default))):
                 raise Violation("later sensors or the default one are not asked for")
-            self.lookups.append(ask["kind"].decode())
-            return [self.found(ask["kind"].decode())]
+            self.lookups.append(kind)
+            return [self.found(kind, [] if ask["one"] and kind in self.no_default else None)]
         sensor = self.find(pair)
         if not sensor:
             raise Violation("there is no such sensor")

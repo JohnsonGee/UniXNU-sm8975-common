@@ -66,9 +66,19 @@ bool art_sensors_open(struct ArtSensors *s, const char *const *types, uint32_t c
             if (types[i][at] == types[k][at]) return false;
         }
     }
-    for (uint32_t i = 0; i < count; ++i) s->sensors[i].type = types[i];
+    for (uint32_t i = 0; i < count; ++i) {
+        s->sensors[i].type = types[i];
+        s->sensors[i].any = false;
+    }
     s->count = count;
     art_sensors_disconnect(s);
+    return true;
+}
+
+bool art_sensors_any(struct ArtSensors *s, uint32_t sensor)
+{
+    if (!s || sensor >= s->count || s->connected) return false;
+    s->sensors[sensor].any = true;
     return true;
 }
 
@@ -178,7 +188,8 @@ static uint32_t build(const struct ArtSensor *p, uint32_t step, uint16_t count, 
         *to++ = 0x0a;
         *to++ = (uint8_t)text;
         for (uint32_t i = 0; i < text; ++i) *to++ = (uint8_t)p->type[i];
-        to = number(to, 0x01180110, 4);  // tell about later ones, only the default sensor
+        to = number(to, 0x180110, 3);    // tell about later ones
+        *to++ = !p->any;                 // and only about the default sensor
     } else if (step == DESCRIBE) {
         to = number(to, 0x0110, 2);      // and about changes
     } else if (bytes) {
@@ -413,8 +424,7 @@ static bool taken(const struct ArtSensors *s, uint32_t but, const uint64_t id[2]
     return false;
 }
 
-// Which sensor was found for a type. The list has one entry, because only the default
-// sensor was asked for. If there are more, the first one counts.
+// Which sensor was found for a type. If there are several, the first one counts.
 struct Found {
     uint32_t sensor, refused;
     bool any;
@@ -455,6 +465,7 @@ static bool use(struct ArtSensors *s, const struct Found *new)
     struct ArtSensor *const p = &s->sensors[new->sensor];
     p->refused += new->refused;
     if (new->any ? p->known && same(p->id, new->id) : !p->known) return false;
+    if (new->any && p->any && p->ready) return false;
     if (!new->any) {
         forget(p);
         return true;

@@ -57,6 +57,8 @@ int main(void)
         } else if (op == 's') {
             const uint32_t sensor = number();
             printf("= %x", art_sensors_set(&sensors, sensor, number()));
+        } else if (op == 'a') {
+            printf("= %x", art_sensors_any(&sensors, number()));
         } else if (op == 'w') {
             uint8_t *const message = malloc(ART_SENSOR_MESSAGE);
             const uint32_t length = art_sensors_write(&sensors, wide(), message);
@@ -105,7 +107,7 @@ int main(void)
             art_sensors_connect(NULL);
             art_sensors_disconnect(NULL);
             art_sensors_sent(NULL, 0);
-            require(!art_sensors_set(NULL, 0, 1));
+            require(!art_sensors_set(NULL, 0, 1) && !art_sensors_any(NULL, 0));
             require(!art_sensors_write(NULL, 0, message) && !art_sensors_write(&sensors, 0, NULL));
             require(!art_sensors_read(NULL, 0, message, 7, NULL, 0, &item));
             require(!art_sensors_read(&sensors, 0, message, 7, NULL, 1, &item));

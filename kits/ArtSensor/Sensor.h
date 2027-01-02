@@ -59,7 +59,7 @@ struct ArtSensor {
     // Private
     const char *type;
     uint64_t id[2], on[2];  // the sensor, and the one that we have turned on
-    bool looked, known, described, used, off;
+    bool any, looked, known, described, used, off;
     uint32_t wanted, set;   // rates: of the owner, and the last one that the sensor got
     uint32_t asked;
     uint64_t again, last;
@@ -93,6 +93,10 @@ struct ArtSensorItem {
 // "ambient_light" and "proximity". The default sensor of each type is used. Every name is
 // there once and stays in place. Nothing is sent before art_sensors_connect.
 bool art_sensors_open(struct ArtSensors *sensors, const char *const *types, uint32_t count);
+
+// Take any sensor of this type. Without this one that is not the default is never found. The first
+// one that is found stays as long as it is available. Call this before art_sensors_connect.
+bool art_sensors_any(struct ArtSensors *sensors, uint32_t sensor);
 
 // A new connection begins. All sensors have to be found again, and those that are wanted
 // start again without another call. Their time only moves on.

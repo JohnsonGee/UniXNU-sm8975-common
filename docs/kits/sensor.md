@@ -22,6 +22,8 @@ connected -> find the default sensor of each type -> its description -> turn on 
 ```
 
 - A type without a sensor is not an error. The service tells about one that appears later.
+- Some types have sensors but no default one, such as the light sensor of a second screen. `art_sensors_any` takes the first
+  sensor of such a type.
 - `art_sensors_set` works at any time. What is wanted stays wanted when the service goes away and comes back.
 - There are two kinds of sensors. `ART_SENSOR_STEADY` sends samples at a rate. `ART_SENSOR_CHANGE` sends its state when it is
   turned on and after each change. The sensor says in its description which one it is.
