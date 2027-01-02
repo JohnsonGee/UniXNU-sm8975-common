@@ -295,19 +295,21 @@ def simple(part, method, *values, out=""):
     return (result, struct.unpack("<" + out, parts[0])[0] if parts else None) if out else result
 
 
-def load(part, name, size=0x1000, by=fopen_in):
-    """A whole file, or None"""
-    result, number = yield from by(part, name)
+def load(part, name, size=0x1000):
+    """A whole file, or None. The steps are those of the program for sensors: size, open, read, close."""
+    result, parts = yield Request(part, STAT, [words(len(name) + 1), text(name)], [96])
     if result:
         return None
-    data = b""
+    result, number = yield from fopen_in(part, name, "rb" if name.endswith(".bin") else "r")
+    need(not result, f"{name} is there, but it does not open")
+    data, expected = b"", struct.unpack_from("<Q", parts[0], 40)[0]
     while True:
         result, more, end = yield from fread(part, number, size)
         need(not result, f"reading {name}")
         data += more
         if end:
             break
-    need((yield from simple(part, FCLOSE, number)) == 0, f"closing {name}")
+    need((yield from simple(part, FCLOSE, number)) == 0 and len(data) == expected, f"closing {name}")
     return data
 
 

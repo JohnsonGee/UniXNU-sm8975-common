@@ -107,6 +107,6 @@ The messages, the memory and the place of the stream number come from `drivers/m
 
 Chosen here: eight open files, 1024 bytes for a request, the retry after a second and the dates, which are all zero.
 
-Not covered: several programs on the channel at the same time, the restart of a single program of the ADSP, the notice that a program has ended, writing, folders, the environment, and calls that hand over memory of other programs. A newer form of the calls for requests exists (`adsp_listener1`). The library falls back to the one that is used here, so the firmware has to have at least one of them.
+Not covered: several programs on the channel at the same time, the restart of a single program of the ADSP, the notice that a program has ended, writing, folders, the environment, and calls that hand over memory of other programs. A newer form of the calls for requests exists (`adsp_listener1`). Qualcomm's library falls back to the one that is used here.
 
-Only a simulated ADSP was used. Only known on a running device: whether the firmware still has the older form, which names it asks for, how much it reads at once, and what else it asks for.
+Only a simulated ADSP was used. The program for sensors in the firmware of the Xiaomi 18 Pro Max has both forms. It asks for the size of a file, opens it by its whole path, reads up to 4096 bytes at a time and closes it. That was read from the official package OS4.0.37.0.XEOCNXM and is described in the [device repository](https://github.com/JohnsonGee/UniXNU-madrid/blob/main/docs/sensor-hardware.md) (Chinese).
