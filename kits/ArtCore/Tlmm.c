@@ -99,12 +99,11 @@ bool art_pin_arm(const struct ArtTlmm *t, unsigned pin, bool falling)
     uint32_t at, value;
     if (!load(t, pin, CONTROL, &at, &value) || value & (FUNCTION | OUTPUT)) return false;
     if (!load(t, pin, INTERRUPT, &at, &value)) return false;
-    // Changing the detector can latch a false edge. Keep the interrupt masked
-    // until that edge has been discarded.
+    // Changing the detector can latch a false edge, which is discarded before
+    // anybody listens.
     value &= ~(uint32_t)(IRQ_ENABLE | IRQ_EDGES | IRQ_TARGETS);
     value |= IRQ_TARGET | IRQ_DETECT | IRQ_POLARITY | (falling ? IRQ_FALLING : IRQ_RISING);
-    return art_set(&t->io, at, value) && art_pin_acknowledge(t, pin) &&
-           art_set(&t->io, at, value | IRQ_ENABLE);
+    return art_set(&t->io, at, value) && art_pin_acknowledge(t, pin);
 }
 
 bool art_pin_disarm(const struct ArtTlmm *t, unsigned pin)
@@ -120,4 +119,51 @@ bool art_pin_pending(const struct ArtTlmm *t, unsigned pin, bool *pending)
     if (!pending || !load(t, pin, STATUS, &at, &value)) return false;
     *pending = value & 1;
     return true;
+}
+
+// The functions of the source read back once instead of waiting.
+static bool listen(void *context, uint32_t pin, bool on)
+{
+    const struct ArtTlmm *t = context;
+    uint32_t at, value;
+    if (!load(t, pin, INTERRUPT, &at, &value)) return false;
+    if (on && (!(value & IRQ_EDGES) || (value & (IRQ_DETECT | IRQ_TARGETS)) != (IRQ_DETECT | IRQ_TARGET)))
+        return false;
+    value = on ? value | IRQ_ENABLE : value & ~(uint32_t)IRQ_ENABLE;
+    art_put(&t->io, at, value);
+    return art_get(&t->io, at) == value;
+}
+
+static bool take_pin(const struct ArtTlmm *t, unsigned pin)
+{
+    uint32_t at, value, latch, edge;
+    if (!load(t, pin, INTERRUPT, &at, &value) || !(value & IRQ_ENABLE) ||
+        !load(t, pin, STATUS, &latch, &edge) || !(edge & 1)) return false;
+    art_put(&t->io, at, value & ~(uint32_t)IRQ_ENABLE);
+    // The edge stays latched unless the pin is quiet. All ones have this bit too.
+    if (art_get(&t->io, at) & IRQ_ENABLE) return false;
+    art_put(&t->io, latch, 0);
+    return true;
+}
+
+static bool take(void *context, const uint32_t *pins, uint32_t used, uint32_t *fired)
+{
+    const struct ArtTlmm *t = context;
+    bool found = false;
+    for (unsigned i = 0; i < ART_CAUSES; ++i) {
+        if (!(used >> i & 1) || !take_pin(t, pins[i])) continue;
+        *fired |= UINT32_C(1) << i;
+        found = true;
+    }
+    // The firmware may have left another pin listening. Only those that the board
+    // listed can be looked at.
+    for (unsigned i = 0; !found && i < t->count; ++i) found = take_pin(t, t->pins[i]);
+    return found;
+}
+
+void art_tlmm_source(struct ArtSource *source, const struct ArtTlmm *t)
+{
+    source->context = (void *)(uintptr_t)t;
+    source->listen = listen;
+    source->take = take;
 }

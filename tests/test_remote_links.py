@@ -6,6 +6,7 @@ import itertools
 import unittest
 
 from bridge import ONES
+from line import SILENT_LIMIT
 from remote import ADSP, FATAL, HANDOVER, MODEM, OURS, READY, SIGNAL, STOPPED, THEIRS, Device, Peer, RemoteBridge
 
 POLLS = 5
@@ -41,6 +42,72 @@ class ControllerTest(RemoteBridge):
         self.assertEqual(self.call("t"), [0, 0, 0])
         self.call("l", 3, 2, 1)
         self.assertEqual((self.call("t"), device.controller.pending), ([1, 3, 2], [0]))
+
+    def watch(self, *signals):
+        device = self.start(Device())
+        self.call("I")
+        self.begin(*signals)
+        self.listen(*range(len(signals)))
+        return device
+
+    def test_shared_line(self):
+        device = self.watch(SIGNAL, 0, 0xfffeffff)
+        controller = device.controller
+        self.assertEqual(self.deliver(), (0, []))
+        controller.arrive(0)
+        self.assertEqual(self.deliver(), (1, [0]))
+        for signal in (0xfffeffff, 0, SIGNAL):
+            controller.arrive(signal)
+        # The user of 0 does not listen yet, and its signal is kept.
+        self.assertEqual(self.deliver(), (1, [SIGNAL, 0xfffeffff]))
+        self.assertEqual(controller.pending, [0])
+        self.listen(1)
+        self.assertEqual((self.deliver(), controller.pending), ((1, [0]), []))
+        # A processor that repeats itself while nobody listens
+        for _ in range(500):
+            controller.arrive(SIGNAL)
+            self.deliver()
+        self.assertEqual(self.counters, [3, 0, 0])
+        self.listen(0)
+        self.assertEqual(self.deliver(), (1, [SIGNAL]))
+
+    def test_line_revoked_and_stopped(self):
+        device = self.watch(SIGNAL, 7)
+        controller = device.controller
+        controller.arrive(SIGNAL)
+        controller.arrive(7)
+        self.line("leave", 0)
+        self.assertEqual((self.deliver(), controller.enabled), ((1, [7]), set()))
+        self.listen(1)
+        self.line("stop")
+        self.assertEqual((self.woken, controller.enabled), ([7, 7], set()))
+        controller.arrive(7)
+        self.masked[0] = False
+        self.line("interrupt")
+        self.assertEqual((controller.pending, self.masked[0]), ([SIGNAL, 7], True))
+
+    def test_line_timeout(self):
+        device = self.watch(SIGNAL)
+        self.assertEqual(self.line("check", 0), 0)
+        for _ in range(SILENT_LIMIT):
+            self.listen(0)
+            device.controller.arrive(SIGNAL)
+            self.assertEqual((self.line("check", 0), device.controller.pending), (1, []))
+        self.assertEqual((self.line("broken"), self.line("listen", 0)), (1, 0))
+
+    def test_line_with_strange_signals(self):
+        """The firmware left signals on that nobody uses. Each comes once."""
+        device = self.watch(SIGNAL)
+        controller = device.controller
+        strange = list(range(0x100, 0x100 + 100))
+        controller.enabled |= set(strange)
+        for signal in (*strange, SIGNAL):
+            controller.arrive(signal)
+        # Not all of them in one go
+        self.assertEqual((self.deliver(), controller.enabled, controller.pending), ((2, [SIGNAL]), set(), []))
+        for signal in strange:
+            controller.arrive(signal)
+        self.assertEqual((self.deliver(), self.counters), ((0, []), [2, 0, 0]))
 
 
 class ChannelTest(RemoteBridge):

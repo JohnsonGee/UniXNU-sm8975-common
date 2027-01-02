@@ -7,7 +7,8 @@
 enum {
     SYSTEM = 0x0, POWER_STATES = 0x20, NO_L1 = 1 << 5, POWER_STATUS = 0x28, PHY_CONTROL = 0x40, PHY_PARKED = 1 << 0,
     REVISION = 0x170, REVISION_LATE = 0x1470, MHI_RESET = 0x174, WRITE_HALT = 0x1a8,
-    TRAINING_CONTROL = 0x1b0, TRAIN = 1 << 8, EVENT_MASK = 0x22c, OPTIONS = 0x2c4, OPTIONS_EARLY = 1 << 8,
+    TRAINING_CONTROL = 0x1b0, TRAIN = 1 << 8, OPTIONS = 0x2c4, OPTIONS_EARLY = 1 << 8,
+    EVENTS = 0x224, EVENT_CLEAR = 0x228, EVENT_MASK = 0x22c, LINK_LOST = 1 << 1, MSI_GATES = 0xff << 23,
     PORT_BASE = 0x350, SPACE_BYTES = 0x358, EVENT_TYPES = 0x50c, TRANSLATION_BASE = 0x634, FEATURES = 0x640,
     DEVICE_TYPE = 0x1000, ROOT_COMPLEX = 4, STREAMS = 0x2000, STREAM_SLOTS = 256, STREAM_CONTROL = 0x2c00,
     CLOCK_REQUEST = 0x2c70
@@ -443,10 +444,12 @@ bool art_pcie_msi_open(struct ArtPcie *p, uint64_t address, unsigned count)
     p->vectors = 0;
     if (!art_set(io, MSI_ENABLE, 0)) return false;
     // The mask only keeps the interrupt line quiet. The status clears with ones.
+    // The wrapper lets the line through only with its own bits set.
     art_put(io, MSI_MASK, UINT32_MAX);
     art_put(io, MSI_STATUS, UINT32_MAX);
     if (!art_set(io, MSI_ADDRESS, (uint32_t)address) ||
-        !art_set(io, MSI_ADDRESS + 4, (uint32_t)(address >> 32))) return false;
+        !art_set(io, MSI_ADDRESS + 4, (uint32_t)(address >> 32)) ||
+        !art_change(&p->on.parf, EVENT_MASK, MSI_GATES, MSI_GATES)) return false;
     art_put(io, MSI_ENABLE, vectors);
     // All ones are valid here, so a register with another value shows that the port lives.
     if (art_get(io, MSI_ENABLE) != vectors || art_get(io, MSI_MASK) != UINT32_MAX ||
@@ -468,6 +471,75 @@ bool art_pcie_msi_take(const struct ArtPcie *p, uint32_t *arrived)
     *arrived = status & p->vectors;
     if (status) art_put(io, MSI_STATUS, status);
     return true;
+}
+
+// The functions of the sources read back once instead of waiting.
+static bool put_once(const struct ArtIo *io, uint32_t at, uint32_t value)
+{
+    art_put(io, at, value);
+    return art_get(io, at) == value;
+}
+
+static bool msi_listen(void *context, uint32_t vector, bool on)
+{
+    const struct ArtPcie *p = context;
+    if (!reached(p, ROUTED) || vector >= 32 || !(p->vectors >> vector & 1)) return false;
+    const struct ArtIo *io = &p->on.port;
+    const uint32_t mask = art_get(io, MSI_MASK), one = UINT32_C(1) << vector;
+    // All ones are a valid mask, but never the identity of a live port.
+    return art_get(io, IDENTITY) != UINT32_MAX && put_once(io, MSI_MASK, on ? mask & ~one : mask | one);
+}
+
+static bool msi_take(void *context, const uint32_t *vectors, uint32_t used, uint32_t *fired)
+{
+    const struct ArtPcie *p = context;
+    if (!reached(p, ROUTED) || !p->vectors) return false;
+    const struct ArtIo *io = &p->on.port;
+    const uint32_t status = art_get(io, MSI_STATUS), mask = art_get(io, MSI_MASK), arrived = status & ~mask;
+    if (!arrived || art_get(io, IDENTITY) == UINT32_MAX || !put_once(io, MSI_MASK, mask | arrived)) return false;
+    art_put(io, MSI_STATUS, arrived);
+    for (unsigned i = 0; i < ART_CAUSES; ++i)
+        if (used >> i & 1 && arrived >> vectors[i] & 1) *fired |= UINT32_C(1) << i;
+    (void)art_get(io, IDENTITY);   // lets the last write arrive
+    return true;
+}
+
+static bool event_listen(void *context, uint32_t event, bool on)
+{
+    const struct ArtPcie *p = context;
+    if (event != ART_PCIE_LINK_LOST || !reached(p, ROUTED)) return false;
+    const struct ArtIo *io = &p->on.parf;
+    const uint32_t mask = art_get(io, EVENT_MASK);
+    return mask != UINT32_MAX && put_once(io, EVENT_MASK, on ? mask | LINK_LOST : mask & ~(uint32_t)LINK_LOST);
+}
+
+static bool event_take(void *context, const uint32_t *events, uint32_t used, uint32_t *fired)
+{
+    const struct ArtPcie *p = context;
+    if (!reached(p, ROUTED)) return false;
+    const struct ArtIo *io = &p->on.parf;
+    const uint32_t mask = art_get(io, EVENT_MASK), seen = art_get(io, EVENTS) & mask;
+    // The bits of the MSIs stay on, because the other line needs them.
+    if (!seen || mask == UINT32_MAX || !put_once(io, EVENT_MASK, mask & ~(seen & LINK_LOST))) return false;
+    art_put(io, EVENT_CLEAR, seen);
+    for (unsigned i = 0; seen & LINK_LOST && i < ART_CAUSES; ++i)
+        if (used >> i & 1 && events[i] == ART_PCIE_LINK_LOST) *fired |= UINT32_C(1) << i;
+    (void)art_get(io, EVENT_MASK);
+    return true;
+}
+
+void art_pcie_msi_source(struct ArtSource *source, const struct ArtPcie *p)
+{
+    source->context = (void *)(uintptr_t)p;
+    source->listen = msi_listen;
+    source->take = msi_take;
+}
+
+void art_pcie_event_source(struct ArtSource *source, const struct ArtPcie *p)
+{
+    source->context = (void *)(uintptr_t)p;
+    source->listen = event_listen;
+    source->take = event_take;
 }
 
 bool art_pcie_turn_off(struct ArtPcie *p)

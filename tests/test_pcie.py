@@ -8,7 +8,8 @@ import itertools
 import random
 import unittest
 
-from bridge import ONES, Bridge, Violation
+from bridge import ONES, Violation
+from line import IDLE_LIMIT, SILENT_LIMIT, LineBridge
 
 POLLS = 3
 PARF, PHY, PORT, SLEEP = 0x1c00000, 0x1c06000, 0x40000000, 0x1000
@@ -39,6 +40,8 @@ TWIN = 0x209                       # has the same place in the stream table as t
 STREAMS = ((0, 0), (RADIO, 1), (TWIN, 2))
 BELL = 0x9ffff000                  # where the devices send MSIs
 UNTOUCHED = 0x5ca1ab1e             # a result that the kit did not write
+LOST, GATES = 1 << 1, 0xff << 23   # events of the wrapper: the link went down, and its way for the MSIs
+MSI, EVENT = 0, 1                  # the two interrupts
 
 
 def crc8(data):
@@ -104,7 +107,7 @@ class Hardware:
         for at in (*FEATURES[31], *FEATURES[30], *range(0x2000, 0x2400, 4)):
             self.store[PARF + at] = noise(31) | 1
         self.store |= {PARF + 0x1b0: noise(32) & ~0x93f, PARF + 0x2c00: noise(32) | 1,
-                       PARF + 0x2c4: noise(32) & ~0x100 | 1, PHY + 0x400: noise(8) | 1, PHY + 0x440: 0,
+                       PARF + 0x224: 0, PARF + 0x2c4: noise(32) & ~0x100 | 1, PHY + 0x400: noise(8) | 1, PHY + 0x440: 0,
                        PHY + 0x444: noise(8) & ~3}
         wanted = {**GEN3, **AFTER_TRAINING, **BEFORE_TRAINING}
         self.store |= {PORT + at: noise(32) & ~mask | ~wanted.get(at, (0, 0))[1] & mask for at, mask in OWNED.items()}
@@ -208,6 +211,9 @@ class Hardware:
         else:
             self.wrapper(address - PARF, before, value)
             value &= ~0x3f if address == PARF + 0x1b0 else ONES   # the training state
+        if address == PARF + 0x228:
+            self.store[PARF + 0x224] &= ~value
+            return
         self.keep(address, value)
         if address == PARF + 0x1b0 and value & ~before & 0x100:
             self.train()
@@ -235,7 +241,7 @@ class Hardware:
         self.time += 1
 
     def wrapper(self, at, before, value):
-        masks = {**{k: m for k, (m, _) in WRAPPER.items()}, 0x1b0: 0x13f, 0x2c00: 1,
+        masks = {**{k: m for k, (m, _) in WRAPPER.items()}, 0x1b0: 0x13f, 0x2c00: 1, 0x228: ONES,
                  0x2c4: 1 if self.revision >= 0x1470 else 0x101}
         if 0x2000 <= at < 0x2400:
             if self.store[PARF + 0x2c00] & 1 or self.store[PORT + 0x4] & MASTER:
@@ -253,7 +259,7 @@ class Hardware:
         if at == 0x2c4 or at == 0x40 and value & 1:
             if value & 1 and self.store[PHY + 0x440]:
                 raise Violation("parked before the PHY is off")
-        elif at not in (0x1b0, 0x2c00) and self.store[PHY + 0x440]:
+        elif at not in (0x1b0, 0x2c00, 0x228, 0x22c) and self.store[PHY + 0x440]:
             raise Violation("the wrapper was set up after the PHY")
 
     def phy(self, address, value):
@@ -387,10 +393,24 @@ class Hardware:
         if (store[PORT + 4] & MASTER and store[PORT + 0x824] << 32 | store[PORT + 0x820] == address and
                 store[PORT + 0x828] >> vector & 1):
             store[PORT + 0x830] |= 1 << vector
+            # The events may name the way that an MSI took as well.
+            store[PARF + 0x224] |= 1 << 23
+
+    def lose(self):
+        """The link goes down."""
+        self.dropped = True
+        self.store[PARF + 0x224] |= LOST
+
+    def high(self, which=MSI):
+        store = self.store
+        if which == EVENT:
+            return bool(store[PARF + 0x224] & store[PARF + 0x22c])
+        return (store[PARF + 0x22c] & GATES == GATES and
+                bool(store[PORT + 0x830] & ~store[PORT + 0x82c] & store[PORT + 0x828]))
 
 
-class Pcie(Bridge):
-    source, harness = "ArtLinks/Pcie.c", "pcie.c"
+class Pcie(LineBridge):
+    source, harness = "ArtLinks/Pcie.c ArtCore/Line.c", "pcie.c"
 
     def connect(self, **settings):
         """One process serves many devices, each with a new instance of the kit."""
@@ -920,6 +940,143 @@ class Pcie(Bridge):
         device.stuck = PORT + 0x820, 12, False
         self.assertEqual(self.call("m", 0, BELL ^ 0x1000, 4), [0])
         self.assertEqual(self.call("k", 1), [0, UNTOUCHED])
+
+    def watch(self, *vectors):
+        """Users of some MSIs and one that waits for the loss of the link."""
+        device = self.bring("plsbtrdm")
+        self.begin(*vectors)
+        self.begin(0, which=EVENT)
+        self.listen(*range(len(vectors)))
+        self.listen(0, which=EVENT)
+        return device
+
+    def test_shared_line(self):
+        device = self.watch(0, 9, 31)
+        self.assertEqual(self.deliver(), (0, []))
+        device.message(9, BELL)
+        self.assertEqual(self.deliver(), (1, [9]))
+        for vector in (31, 9, 0):
+            device.message(vector, BELL)
+        # The user of 9 does not listen yet, and its MSI is kept.
+        self.assertEqual(self.deliver(), (1, [0, 31]))
+        self.listen(1)
+        self.assertEqual(self.deliver(), (1, [9]))
+        # A device that repeats itself, and one that sends an MSI nobody asked for
+        for _ in range(200):
+            device.message(9, BELL)
+            device.message(4, BELL)
+            self.deliver()
+        self.assertEqual(self.counters, [3, 0, 0])
+        self.listen(1)
+        self.assertEqual(self.deliver(), (1, [9]))
+        # The other line only notices that there were MSIs.
+        self.assertEqual(self.deliver(EVENT), (1, []))
+        self.assertEqual(self.counters, [1, 0, 0])
+
+    def test_lost_link(self):
+        device = self.watch(0)
+        device.lose()
+        self.assertEqual((self.deliver(EVENT), self.step("i")), ((1, [0]), False))
+        # Once is enough, and the MSIs keep their way.
+        self.assertEqual((self.deliver(EVENT), device.store[PARF + 0x22c]), ((0, []), GATES))
+
+    def test_link_that_comes_back(self):
+        """A link that trains again may look lost for a moment."""
+        device = self.watch()
+        device.store[PARF + 0x224] |= LOST
+        self.assertEqual((self.deliver(EVENT), self.step("i")), ((1, [0]), True))
+        self.listen(0, which=EVENT)
+        self.assertEqual(self.deliver(EVENT), (0, []))
+        device.lose()
+        self.assertEqual(self.deliver(EVENT), (1, [0]))
+
+    def test_line_revoked_and_stopped(self):
+        device = self.watch(3, 5)
+        device.message(3, BELL)
+        device.message(5, BELL)
+        self.line("leave", 0)
+        self.assertEqual(self.deliver(), (1, [5]))
+        self.listen(1)
+        self.woken = []
+        for which in (MSI, EVENT):
+            self.line("stop", which=which)
+        self.assertEqual((self.woken, device.store[PORT + 0x82c]), ([5, 0], ONES))
+        # The MSIs and the loss of the link come while the port stops, and after its clocks are off.
+        device.message(5, BELL)
+        self.halt(device)
+        device.dead = {PARF, PHY, PORT}
+        accesses = device.accesses
+        for which in (MSI, EVENT):
+            self.masked[which] = False
+            self.line("interrupt", which=which)
+            self.assertEqual((self.line("listen", 0, which=which), self.masked[which]), (0, True))
+        self.assertEqual(device.accesses, accesses)
+        # The port comes back with the same users.
+        device.dead = set()
+        device.reset()
+        for name in "plsbtrdm":
+            self.assertTrue(self.step(name), name)
+        self.assertEqual([self.line("start", which=which) for which in (MSI, EVENT)], [1, 1])
+        self.listen(1)
+        device.message(5, BELL)
+        self.assertEqual(self.deliver(), (1, [5]))
+
+    def test_line_timeout(self):
+        device = self.watch(3)
+        self.assertEqual((self.line("check", 0), self.line("check", 0, which=EVENT)), (0, 0))
+        for _ in range(SILENT_LIMIT):
+            self.listen(0)
+            device.message(3, BELL)
+            self.assertEqual((self.line("check", 0), device.store[PORT + 0x830]), (1, 0))
+        self.assertEqual((self.line("broken"), self.line("listen", 0)), (1, 0))
+        # The receiver still works for a user that polls.
+        device.message(3, BELL)
+        self.assertEqual(self.call("k", 1), [1, 1 << 3])
+
+    def test_line_refused(self):
+        device = self.bring("plsbtrd")
+        self.begin(3, 32)
+        self.begin(0, 1, which=EVENT)
+        accesses = device.accesses
+        self.assertEqual((self.line("listen", 0), self.line("listen", 1)), (0, 0))
+        self.assertEqual(self.line("listen", 1, which=EVENT), 0)
+        self.assertEqual(device.accesses, accesses)
+        self.assertEqual(self.call("m", 0, BELL, 3), [1])
+        self.assertEqual(self.line("listen", 0), 0)
+        self.assertEqual(self.call("m", 0, BELL, 4), [1])
+        for stuck in ((PORT + 0x82c, 3, False), (PARF + 0x22c, 1, False)):
+            device.stuck = stuck
+            self.assertEqual(self.line("listen", 0, which=stuck[0] < PORT), 0)
+        device.stuck = None
+
+    def test_line_of_a_dead_port(self):
+        """The port dies at every possible access of a line, and is never written blindly."""
+        device = self.watch(3)
+        self.call("K")
+        device.message(3, BELL)
+        device.lose()
+        for which, name in ((MSI, "interrupt"), (EVENT, "interrupt"), (MSI, "listen"), (EVENT, "listen")):
+            for number in itertools.count(1):
+                victim = copy.deepcopy(device)
+                victim.accesses, victim.dies_at = 0, number
+                self.device = victim
+                self.line("stop", which=which)
+                victim.accesses = 0
+                victim.store[PORT + 0x82c], victim.store[PARF + 0x22c] = ONES ^ 1 << 3, GATES | LOST
+                self.line("start", which=which)
+                result = self.line(name, *[0] * (name == "listen"), which=which)
+                if not victim.dead:
+                    break
+                if name == "listen":
+                    self.assertEqual(result, 0)
+            self.assertGreater(number, 3)
+        # The line of a dead port is given up.
+        self.device = device
+        device.dead = {PARF, PHY, PORT}
+        for which in (MSI, EVENT):
+            self.line("stop", which=which)
+            self.line("start", which=which)
+            self.assertEqual(self.deliver(which)[0], IDLE_LIMIT)
 
 
 if __name__ == "__main__":

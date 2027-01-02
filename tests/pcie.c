@@ -2,6 +2,7 @@
 // Copyright (c) 2027, JohnsonGee
 
 #include "bridge.h"
+#include "line.h"
 #include "ArtLinks/Pcie.h"
 
 // Where the simulated device sees each block. A sleep is a write to its own address.
@@ -68,8 +69,15 @@ int main(void)
     arguments();
     // The second one is a copy to which a test can return.
     struct ArtPcie pcie = {0}, kept = {0};
+    struct ArtSource sources[2];
+    art_pcie_msi_source(&sources[0], &pcie);
+    art_pcie_event_source(&sources[1], &pcie);
     char op;
     while (scanf(" %c", &op) == 1) {
+        if (op == 'J') {
+            line_command(sources);
+            continue;
+        }
         uint32_t result, more[3] = {0};
         unsigned count = 0;
         if (op == 'o') {

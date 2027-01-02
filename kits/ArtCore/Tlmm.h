@@ -4,6 +4,7 @@
 // Pin multiplexing, levels and edge interrupts of the TLMM.
 #pragma once
 #include "ArtCore/Io.h"
+#include "ArtCore/Line.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -46,13 +47,22 @@ bool art_pin_read(const struct ArtTlmm *tlmm, unsigned pin, bool *high);
 // The reset line of the UFS device. It is no GPIO and needs no listing.
 bool art_ufs_device_reset(const struct ArtTlmm *tlmm, bool asserted);
 
-// Route an edge of a GPIO input to the application processor. Older edges are
-// discarded, so read the level after arming. Acknowledge before servicing the
-// device, otherwise an edge during the service is lost.
+// Latch an edge of a GPIO input. Older edges are discarded, so read the level
+// after arming. It raises no interrupt yet.
 bool art_pin_arm(const struct ArtTlmm *tlmm, unsigned pin, bool falling);
-bool art_pin_disarm(const struct ArtTlmm *tlmm, unsigned pin);
+
+// Look for the edge without an interrupt. Acknowledge before servicing the
+// device, otherwise an edge during the service is lost.
 bool art_pin_pending(const struct ArtTlmm *tlmm, unsigned pin, bool *pending);
 bool art_pin_acknowledge(const struct ArtTlmm *tlmm, unsigned pin);
+
+// Keep the pin from raising the shared interrupt. Edges are still latched.
+bool art_pin_disarm(const struct ArtTlmm *tlmm, unsigned pin);
+
+// The shared interrupt of all pins, for ArtCore/Line.h. A cause is the number of
+// a pin. Arm the pin before listening, and do not arm it again while it is
+// listened to. The level of any pin may be used meanwhile.
+void art_tlmm_source(struct ArtSource *source, const struct ArtTlmm *tlmm);
 
 #ifdef __cplusplus
 }

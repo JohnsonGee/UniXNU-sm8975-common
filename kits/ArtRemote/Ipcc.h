@@ -4,6 +4,7 @@
 // Interrupts between processors (IPCC).
 #pragma once
 #include "ArtCore/Io.h"
+#include "ArtCore/Line.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,6 +31,14 @@ void art_ipcc_listen(const struct ArtIo *io, struct ArtSignal signal, bool on);
 // Take one signal. Look at what it announces afterwards, because the same signal
 // can arrive again from then on.
 bool art_ipcc_take(const struct ArtIo *io, struct ArtSignal *signal);
+
+// Our interrupt for ArtCore/Line.h, instead of the two functions above. io must
+// outlive the source.
+static inline uint32_t art_ipcc_cause(struct ArtSignal signal)
+{
+    return (uint32_t)signal.client << 16 | signal.number;
+}
+void art_ipcc_source(struct ArtSource *source, const struct ArtIo *io);
 
 #ifdef __cplusplus
 }

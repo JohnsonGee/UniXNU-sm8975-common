@@ -58,7 +58,7 @@ The settings of both PHYs and the repeater and the controls of the glue match th
 
 ## PCIe
 
-`kits/ArtLinks/Pcie.c` starts root port 0 with its two lane PHY, reads and writes the configuration space behind it, opens one memory window and catches up to 32 MSIs by polling. It needs neither the power controller of the SoC (CESTA) nor an interrupt.
+`kits/ArtLinks/Pcie.c` starts root port 0 with its two lane PHY, reads and writes the configuration space behind it, opens one memory window and catches up to 32 MSIs, by polling or with an interrupt. It does not need the power controller of the SoC (CESTA).
 
 - The calls that lead to a usable link have a fixed order, because the owner turns on the pipe clocks between loading and starting the PHY and releases PERST between the port setup and the training. Each is accepted once. After one of them fails only stopping is accepted, and stopping can be repeated until the hardware confirms it.
 - A slower or narrower link counts as trained and is reported. L1 is forbidden, because a chip of the same family lost its link in it. A link that trains again still counts as up.
@@ -66,8 +66,9 @@ The settings of both PHYs and the repeater and the controls of the glue match th
 - The board lists the stream of every device that sends requests. The kit fills the hash table that the port uses for them and refuses a list that does not fit.
 - The window passes addresses on unchanged and may not reach past the memory space of the port.
 - Turning off the bus master and losing the link must both be confirmed before the PHY stops. A port that somebody else left training is neither started nor stopped. A device that shall go to sleep in order can be told first.
+- The MSIs raise an interrupt after somebody listens to them on a [shared line](core.md#shared-interrupts). A second line tells that the link was lost. Both have to stop before the port does, because its registers cannot be read without clocks.
 - Port 1, the ECAM blocker, legacy interrupts and error interrupts are not covered.
 
-The PHY table equals `qcom,phy-sequence` in the Madrid device tree. The other registers, the stream hash and the waits match the `pci-msm-drv` module of Madrid `OS4.0.37.0.XEOCNXM`. It also contains the MSI receiver, which the Madrid device tree does not select. The bus numbers and the memory window follow the public Synopsys register layout. Like the public driver, the kit starts the PHY only after the pipe clocks and resets it at the end. It also ends the training and waits until the link is down, where the module relies on PERST alone.
+The PHY table equals `qcom,phy-sequence` in the Madrid device tree. The other registers, the stream hash and the waits match the `pci-msm-drv` module of Madrid `OS4.0.37.0.XEOCNXM`. It also contains the MSI receiver, which the Madrid device tree does not select, and the event for a lost link. That the events 23 to 30 of the wrapper let the MSIs through is known from the public Linux driver, and the module turns them on as well. The bus numbers and the memory window follow the public Synopsys register layout. Like the public driver, the kit starts the PHY only after the pipe clocks and resets it at the end. It also ends the training and waits until the link is down, where the module relies on PERST alone.
 
-Only simulated registers were used. Not verified on hardware are the value that firmware leaves in the clock request register, where the kit clears bit 0 like the module without CESTA and keeps bit 3, the meaning of the masks that two feature bits announce, and whether a missing device reads as all ones instead of raising a bus error.
+Only simulated registers were used. Not verified on hardware are the value that firmware leaves in the clock request register, where the kit clears bit 0 like the module without CESTA and keeps bit 3, the meaning of the masks that two feature bits announce, whether a missing device reads as all ones instead of raising a bus error, and whether the MSI receiver really raises its interrupt. The Madrid device tree does not name that interrupt, because the vendor sends MSIs to the GIC.

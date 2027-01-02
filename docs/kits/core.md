@@ -5,9 +5,21 @@ Register access, pins, the secure world and firmware images. It is built on noth
 | File | Content |
 | --- | --- |
 | `Io.h` | register access that the owner of a mapped block supplies |
+| `Line.c` | one interrupt that many causes share |
 | `Tlmm.c` | pin functions, levels and edge interrupts |
 | `Scm.c` | calls into the secure world |
 | `Image.c` | signed firmware images |
+
+## Shared interrupts
+
+All signals of the other processors raise one interrupt of the SoC, and so do all pins, all MSIs of a PCIe port and the events of that port. `kits/ArtCore/Line.c` lets up to 32 users share such a line. The kit of each block brings the source: `art_tlmm_source`, `art_ipcc_source`, `art_pcie_msi_source` and `art_pcie_event_source`. The kernel attaches `art_line_interrupt` and supplies a spin lock and a way to mask the line.
+
+- A cause raises the line once. The handler turns it off, clears it and wakes its user, who listens again before the next look at the device. An event in between is kept by the hardware. So a device that repeats itself costs one interrupt per look, and nothing is lost.
+- Without events nobody runs. A user may sleep with a timeout and then calls `art_line_check`, which finds an event whose interrupt got lost.
+- After `art_line_leave` the user is not woken any more, and after `art_line_stop` nothing touches the block. Both wait for a handler that runs on another processor. An interrupt that comes later is masked.
+- A line is given up if 32 interrupts in a row have no cause, or if three events in a row are only found after a timeout. Then it is masked, everybody is woken and `art_line_listen` returns false, which means that the user has to poll. Starting the line again is another chance.
+
+The numbers of the interrupts belong to the board. On Madrid all of them are extended SPIs, so the kernel needs a GIC driver with support for that range. Only simulated blocks and a simulated interrupt controller were used.
 
 ## Pins
 
@@ -16,8 +28,9 @@ Register access, pins, the secure world and firmware images. It is built on noth
 - An output level is latched and verified before the pin drives it. Pins shared with another processor are claimed first.
 - The I2C pull-up is the normal pull-up with control bit 13 set. Every other setting clears that bit.
 - The detector is changed only while the interrupt is masked, and an edge latched by the change is discarded. Level triggers are not supported.
+- An armed pin only latches its edge, which can be polled. It raises the shared interrupt of the TLMM after somebody listens to it on the line. If the line is high and no user has a cause, the pins that the board listed are searched for one that the firmware left listening.
 - `art_ufs_device_reset` drives the reset line of the storage device, which has its own register and is no GPIO.
-- The kit configures the pin only. The owner handles the shared TLMM interrupt and any wake routing through the PDC.
+- The kit configures the pin only. The owner handles any wake routing through the PDC.
 - The register layout and the pin functions of these engines match the `pinctrl-art` and `pinctrl-msm` modules of Madrid `OS4.0.37.0.XEOCNXM`.
 
 ## Secure world calls

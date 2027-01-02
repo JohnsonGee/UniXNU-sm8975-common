@@ -2,9 +2,10 @@
 // Copyright (c) 2027, JohnsonGee
 
 // PCIe root port 0 with its two lane PHY: link, configuration space, one memory
-// window and a polled MSI receiver. The link is kept out of L1.
+// window and an MSI receiver. The link is kept out of L1.
 #pragma once
 #include "ArtCore/Io.h"
+#include "ArtCore/Line.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -107,11 +108,22 @@ bool art_pcie_dma(const struct ArtPcie *pcie, bool on);
 
 // Catch the MSIs 0 to count - 1, at most 32. The port swallows all writes to the
 // word at address, so it must not belong to a buffer. Write the address and 0 as
-// data to the device afterwards. The receiver raises no interrupt. Take returns
-// and clears the MSIs that arrived since the last call as a mask. It fails
-// if the port is dead. After a failure open the receiver again or stop.
+// data to the device afterwards. The receiver raises no interrupt until somebody
+// listens. Without an interrupt, take returns and clears the MSIs that arrived
+// since the last call as a mask. It fails if the port is dead. After a failure
+// open the receiver again or stop.
 bool art_pcie_msi_open(struct ArtPcie *pcie, uint64_t address, unsigned count);
 bool art_pcie_msi_take(const struct ArtPcie *pcie, uint32_t *arrived);
+
+// The two interrupts of the port for ArtCore/Line.h. A cause of the first one is
+// the number of an MSI, used instead of the take above. The second one has a
+// single cause and tells that the link was lost, which art_pcie_link confirms.
+// Start both lines after the receiver was opened, and stop them before it is
+// opened again and before the port is turned off or stopped. All other calls may
+// run meanwhile.
+enum { ART_PCIE_LINK_LOST = 0 };
+void art_pcie_msi_source(struct ArtSource *source, const struct ArtPcie *pcie);
+void art_pcie_event_source(struct ArtSource *source, const struct ArtPcie *pcie);
 
 // Tell the device that its power goes off and wait until the link rests. The
 // vendor does this before an orderly end, so let the device sleep (D3) and call

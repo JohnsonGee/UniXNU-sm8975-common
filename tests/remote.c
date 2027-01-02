@@ -3,6 +3,7 @@
 
 #include "bridge.h"
 #include <string.h>
+#include "line.h"
 #include "ArtRemote/Adsp.h"
 #include "ArtRemote/Glink.h"
 #include "ArtRemote/Qrtr.h"
@@ -239,6 +240,8 @@ int main(void)
     struct ArtAoss aoss = {0};
     struct ArtSmp2p link = {0};
     const struct ArtIo ipcc = controller(1);
+    struct ArtSource source;
+    art_ipcc_source(&source, &ipcc);
     const struct ArtMonitor monitor = {&cookie, monitor_call, pause_once};
     struct ArtScm scm = {0};
     struct ArtAdsp adsp = {0};
@@ -256,6 +259,10 @@ int main(void)
         uint32_t results[8] = {0};
         unsigned count = 1;
         struct ArtSmemItem item = {0};
+        if (op == 'J') {
+            line_command(&source);
+            continue;
+        }
         if (op == 'o') {
             const uint32_t polls = number();
             const struct ArtIo io = bridge(polls), lock = locks(polls);

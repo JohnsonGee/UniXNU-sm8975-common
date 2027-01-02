@@ -5,7 +5,8 @@
 import random
 import unittest
 
-from bridge import ONES, Bridge, Violation
+from bridge import ONES, Violation
+from line import IDLE_LIMIT, SILENT_LIMIT, LineBridge
 
 POLLS = 4
 # The main touch pins of a board: SPI, reset, interrupt, supply and sync.
@@ -49,14 +50,16 @@ class Pin:
 class Tlmm:
     def __init__(self):
         self.pins = {pin: Pin(0x0c1 | (SHARED if pin in SPI else 0) | 1 << 15) for pin in PINS}
-        self.writes = 0
+        self.reads = self.writes = 0
         self.stuck = None
         self.dead = False
-        self.delivered = []
         self.storage = 0x5a000000   # its other bits must stay
 
     def tick(self):
         pass
+
+    def high(self, which=0):
+        return any(pin.status and pin.interrupt & (ENABLE | 0x700) == ENABLE | TARGET_US for pin in self.pins.values())
 
     def locate(self, offset):
         pin, field = divmod(offset - 0x100000, 0x1000)
@@ -68,6 +71,7 @@ class Tlmm:
         if offset == 0x1f2000:
             return ONES if self.dead else self.storage
         pin, field = self.locate(offset)
+        self.reads += 1
         if self.dead:
             return ONES
         return {0: pin.control, 4: pin.level & ~1 | pin.pad(), 8: pin.interrupt, 12: pin.status}[field]
@@ -97,8 +101,6 @@ class Tlmm:
                     raise Violation("detector changed while the interrupt is enabled")
                 pin.status = 1  # the hardware may latch a false edge here
             pin.interrupt = value
-            if value & ENABLE and pin.status and value & 0x700 == TARGET_US:
-                self.delivered.append(offset)
         else:
             if value:
                 raise Violation("interrupt status is cleared by writing zero")
@@ -106,8 +108,8 @@ class Tlmm:
         pin.settle()
 
 
-class TlmmTest(Bridge):
-    source, harness = "ArtCore/Tlmm.c", "tlmm.c"
+class TlmmTest(LineBridge):
+    source, harness = "ArtCore/Tlmm.c ArtCore/Line.c", "tlmm.c"
 
     def attach(self):
         device = self.start(Tlmm())
@@ -186,9 +188,8 @@ class TlmmTest(Bridge):
             self.assertEqual(self.set(IRQ, 0, 2, UP), 1)
             pin.outside(idle)
             self.assertEqual(self.call("a", IRQ, falling), [1, 0])
-            self.assertEqual(pin.interrupt, 0x0e0 & ~0xc | 2 | DETECT | ENABLE | TARGET_US | (8 if falling else 4))
-            # The false edge of the detector was never delivered.
-            self.assertEqual(device.delivered, [])
+            self.assertEqual(pin.interrupt, 0x0e0 & ~0xc | 2 | DETECT | TARGET_US | (8 if falling else 4))
+            # The false edge of the detector is gone.
             self.assertEqual(self.call("p", IRQ), [1, 0])
             pin.outside(active)
             self.assertEqual(self.call("p", IRQ), [1, 1])
@@ -198,13 +199,111 @@ class TlmmTest(Bridge):
             # An edge during the service is kept.
             pin.outside(active)
             self.assertEqual(self.call("p", IRQ), [1, 1])
+            # The firmware may have left the interrupt on. Arming again changes the
+            # edge without raising the line.
+            pin.interrupt |= ENABLE
             self.assertEqual(self.call("d", IRQ), [1, 0])
             self.assertEqual(pin.interrupt & (ENABLE | DETECT), DETECT)
-            # Arming again changes the edge without a delivery, also when the
-            # interrupt is still enabled.
             for edge in (active, idle):
+                pin.interrupt |= ENABLE
                 self.assertEqual(self.call("a", IRQ, edge), [1, 0])
-                self.assertEqual((device.delivered, pin.status), ([], 0))
+                self.assertEqual((device.high(), pin.status), (False, 0))
+
+    def watch(self, *pins):
+        """Three users of the shared line, each waiting for a falling edge."""
+        device = self.attach()
+        for pin in pins:
+            self.assertEqual(self.set(pin, 0, 2, UP), 1)
+            self.assertEqual(self.call("a", pin, 1), [1, 0])
+        self.begin(*pins)
+        self.listen(*range(len(pins)))
+        return device
+
+    def pulse(self, device, *pins):
+        for pin in pins:
+            device.pins[pin].outside(0)
+            device.pins[pin].outside(1)
+
+    def test_shared_line(self):
+        device = self.watch(IRQ, SUPPLY, SYNC)
+        self.assertEqual(self.deliver(), (0, []))
+        self.pulse(device, SUPPLY)
+        self.assertEqual(self.deliver(), (1, [SUPPLY]))
+        self.pulse(device, SYNC, IRQ, SUPPLY)
+        # The user of SUPPLY does not listen yet.
+        self.assertEqual(self.deliver(), (1, [IRQ, SYNC]))
+        self.listen(1)
+        self.assertEqual(self.deliver(), (1, [SUPPLY]))
+        # A touch controller that repeats itself
+        for _ in range(500):
+            self.pulse(device, IRQ)
+            self.deliver()
+        self.assertEqual(self.counters, [3, 0, 0])
+        self.listen(0)
+        self.assertEqual(self.deliver(), (1, [IRQ]))
+        # Polling another pin next to the line
+        self.assertEqual(self.call("a", RESET, 1), [1, 0])
+        self.pulse(device, RESET)
+        self.assertEqual((self.deliver(), self.call("p", RESET)), ((0, []), [1, 1]))
+
+    def test_line_revoked_and_stopped(self):
+        device = self.watch(IRQ, SUPPLY)
+        self.pulse(device, IRQ, SUPPLY)
+        self.line("leave", 0)
+        self.assertEqual(self.deliver(), (1, [SUPPLY]))
+        self.pulse(device, IRQ)
+        self.assertEqual(self.deliver(), (0, []))
+        self.listen(1)
+        self.line("stop")
+        self.assertEqual(self.woken, [SUPPLY])
+        reads, writes = device.reads, device.writes
+        self.pulse(device, IRQ, SUPPLY)
+        self.masked[0] = False
+        self.line("interrupt")
+        self.assertEqual((device.reads, device.writes, device.high()), (reads, writes, False))
+
+    def test_line_timeout(self):
+        device = self.watch(IRQ)
+        self.assertEqual(self.line("check", 0), 0)
+        for _ in range(SILENT_LIMIT):
+            self.listen(0)
+            self.pulse(device, IRQ)
+            self.assertEqual((self.line("check", 0), device.pins[IRQ].status), (1, 0))
+        # Without the interrupt the edge is still there for a user that polls.
+        self.assertEqual((self.line("broken"), self.line("listen", 0)), (1, 0))
+        self.pulse(device, IRQ)
+        self.assertEqual(self.call("p", IRQ), [1, 1])
+
+    def test_line_of_the_firmware(self):
+        """A pin that the firmware left listening is turned off if the board knows it."""
+        device = self.watch(IRQ)
+        device.pins[SUPPLY].interrupt = DETECT | TARGET_US | ENABLE | 2 | 8
+        self.pulse(device, SUPPLY)
+        self.assertEqual(self.deliver(), (1, []))
+        self.assertEqual(device.pins[SUPPLY].interrupt & ENABLE, 0)
+        self.pulse(device, IRQ)
+        self.assertEqual((self.deliver(), self.counters), ((1, [IRQ]), [2, 0, 0]))
+
+    def test_line_refused(self):
+        device = self.watch()
+        self.assertEqual([self.line("join", pin, pin) for pin in (IRQ, 7, SUPPLY)], [0, 1, 2])
+        # Not armed, not listed by the board, and armed for somebody else
+        device.pins[SUPPLY].interrupt = DETECT | 2 | 8
+        self.assertEqual([self.line("listen", place) for place in range(3)], [0, 0, 0])
+        self.assertEqual(device.writes, 0)
+        self.assertEqual(self.call("a", IRQ, 1), [1, 0])
+        device.stuck = 8
+        self.assertEqual(self.line("listen", 0), 0)
+        device.stuck = None
+        # A dead or stuck block raises the line for a moment at most.
+        for name, value in (("dead", True), ("stuck", 8)):
+            self.line("stop")
+            self.line("start")
+            self.listen(0)
+            self.pulse(device, IRQ)
+            setattr(device, name, value)
+            self.assertEqual(self.deliver(), (IDLE_LIMIT, [IRQ]))
+            device.dead, device.stuck = False, None
 
     def test_only_inputs_can_be_armed(self):
         device = self.attach()
@@ -226,13 +325,14 @@ class TlmmTest(Bridge):
                 self.assertEqual(self.call(*request), [0, 0])
                 # A level that did not latch must never reach the pad.
                 self.assertEqual(device.pins[RESET].pads, [1])
-                self.assertEqual(device.delivered, [])
+                self.assertFalse(device.high())
         device = self.attach()
         self.assertEqual(self.set(RESET, 0, 2, NONE, LOW), 1)
         device.stuck = 4
         self.assertEqual(self.call("w", RESET, 1), [0, 0])
         device = self.attach()
         self.assertEqual(self.call("a", IRQ, 1), [1, 0])
+        device.pins[IRQ].interrupt |= ENABLE
         device.stuck = 8
         self.assertEqual(self.call("d", IRQ), [0, 0])
 

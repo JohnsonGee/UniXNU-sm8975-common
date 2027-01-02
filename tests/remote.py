@@ -2,7 +2,8 @@
 # Copyright (c) 2027, JohnsonGee
 
 """Simulated memory of all processors, the lock that guards it and the blocks that connect them."""
-from bridge import Bridge, Violation
+from bridge import ONES, Violation
+from line import LineBridge
 
 ADSP, MODEM, ANY = 2, 1, 0xfffe
 PAGE, LINE = 0x1000, 0x80
@@ -261,6 +262,9 @@ class Device(Memory):
         if self.secure:
             self.secure.tick()
 
+    def high(self, which=0):
+        return self.controller.read(0x10) != ONES
+
     def block(self, offset):
         if offset >= OWNER:
             return self.owner_of_adsp, offset - OWNER
@@ -328,7 +332,7 @@ class Peer:
         self.heard.append((words[1] & 0xff, words[1] >> 8, words[4], words[9], words[14]))
 
 
-class RemoteBridge(Bridge):
-    source = " ".join(["ArtCore/Scm.c", "ArtCore/Image.c"] + [f"ArtRemote/{name}.c" for name in (
+class RemoteBridge(LineBridge):
+    source = " ".join(["ArtCore/Scm.c", "ArtCore/Image.c", "ArtCore/Line.c"] + [f"ArtRemote/{name}.c" for name in (
         "Smem", "Ipcc", "Aoss", "Smp2p", "Pipe", "Glink", "Message", "Qrtr", "Adsp")])
     harness = "remote.c"

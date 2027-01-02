@@ -2,6 +2,7 @@
 // Copyright (c) 2027, JohnsonGee
 
 #include "bridge.h"
+#include "line.h"
 #include "ArtCore/Tlmm.h"
 
 static void refused(const struct ArtTlmm *tlmm, unsigned pin)
@@ -47,8 +48,14 @@ int main(void)
     arguments();
     uint8_t *pins = 0;
     struct ArtTlmm tlmm = {0};
+    struct ArtSource source;
+    art_tlmm_source(&source, &tlmm);
     char op;
     while (scanf(" %c", &op) == 1) {
+        if (op == 'J') {
+            line_command(&source);
+            continue;
+        }
         const uint32_t first = number();
         bool ok = false, value = false;
         if (op == 'o') {

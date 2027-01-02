@@ -22,7 +22,7 @@ The other processors of the SoC. It is built on ArtCore.
 `kits/ArtRemote` connects the kernel with the other processors of the SoC. It builds on `Io.h` and the secure world calls of `kits/ArtCore`.
 
 - `Smem.c` finds and adds items in the 4 MiB at `0x82700000` that all processors share. The boot firmware has to leave layout version 12 there. Other processors write to this memory, so a partition and every item header on the way are checked at each use. Adding an item takes hardware lock 3, and the word that makes the item visible is written last.
-- `Ipcc.c` sends and takes signals through the interrupt controller at `0x1106000`. Its own interrupt is extended SPI `0x136`. A kernel without support for that range has to poll.
+- `Ipcc.c` sends and takes signals through the interrupt controller at `0x1106000`. Its own interrupt is extended SPI `0x136`, which all signals share through a [line](core.md#shared-interrupts). A kernel without support for that range has to poll.
 - `Aoss.c` sends short texts to the always-on processor through the mailbox at `0xc300000`. The answer only tells that a text was read.
 - `Smp2p.c` exchanges single bits, such as ready, stop and fatal error, with one processor. `art_smp2p_poll` reads them from memory and needs no interrupt. After a restart of the other side all of its bits count as new if it speaks version 2. With version 1 it has to clear them, so poll often enough to see that.
 
