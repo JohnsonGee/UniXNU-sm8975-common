@@ -1,0 +1,3 @@
+# For Mesa 85fda3b36405, after the patches that the A840 port of NativeMetal brings along
+adreno-850-device.patch
+adreno-850-shaders.patch

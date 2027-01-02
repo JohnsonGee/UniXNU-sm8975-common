@@ -1,0 +1,346 @@
+Let the A840 port of NativeMetal drive Adreno 850.
+Both GPUs have 18 MiB of memory for tiles, three slices and six CCUs (Mesa merge request 45384 by Qualcomm), so the
+registers, descriptors and tile sizes of Adreno 840 apply. An Adreno 850 with another number of slices has another chip
+number and stays refused, because no layout is public for it. There are two differences:
+- PC_UNKNOWN_980B is 0x00c00280. The driver of Android writes that according to the project Banners-Turnip
+  (https://github.com/The412Banner/Banners-Turnip, commit 3d91ed88), which compared the two. The merge request keeps
+  the value of Adreno 840.
+- An indirect draw is refused if its vertex shader reads the base vertex, the base instance or the number of the draw.
+  The firmware of this GPU does not write them to the constants, as the same project found.
+
+diff --git a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+--- a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
++++ b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+@@ -15,6 +15,8 @@ extern "C" {
+ #define NM_AIR_CHIP_ADRENO_740      UINT32_C(0x43050a01)
+ #define NM_AIR_CHIP_ADRENO_750      UINT32_C(0x43051401)
+ #define NM_AIR_CHIP_ADRENO_840      UINT32_C(0x44050a31)
++#define NM_AIR_CHIP_ADRENO_850      UINT32_C(0x44051431)
++#define NM_AIR_IS_GEN8(chip_id)     ((chip_id) == NM_AIR_CHIP_ADRENO_840 || (chip_id) == NM_AIR_CHIP_ADRENO_850)
+ #define NM_AIR_CABI_VERSION         UINT32_C(5) /* v5: NmAirFuncConstValue 32-byte data[32] for 64-bit/bfloat FCs */
+ #define NM_AIR_MAX_SAMPLER_PREFETCH UINT32_C(4)
+ #define NM_AIR_INVALID_REGID        UINT32_C(0xFC)
+diff --git a/cpp/air-to-nir/src/air_to_nir_cabi.cpp b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
+--- a/cpp/air-to-nir/src/air_to_nir_cabi.cpp
++++ b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
+@@ -221,7 +221,7 @@ extern "C" {
+ NmAirStatus nm_air_compiler_create(uint32_t chip_id, NmAirCompiler **out_compiler) {
+     if (!out_compiler) return NM_AIR_ERR_INVALID_ARGUMENT;
+     *out_compiler = nullptr;
+-    if (chip_id != NM_AIR_CHIP_ADRENO_740 && chip_id != NM_AIR_CHIP_ADRENO_750 && chip_id != NM_AIR_CHIP_ADRENO_840) {
++    if (chip_id != NM_AIR_CHIP_ADRENO_740 && chip_id != NM_AIR_CHIP_ADRENO_750 && !NM_AIR_IS_GEN8(chip_id)) {
+         return NM_AIR_ERR_UNSUPPORTED_CHIP;
+     }
+ 
+@@ -241,16 +241,16 @@ NmAirStatus nm_air_compiler_create(uint32_t chip_id, NmAirCompiler **out_compile
+     // Compute shaders still upload CS driver params via ST6_CONSTANTS (wgoffsetConstid),
+     // so keep load_shader_consts_via_preamble disabled on the compute ir3 compiler.
+     ctx->dev_info.props.load_shader_consts_via_preamble = false;
+-    if (alias_rt_disabled() || chip_id == NM_AIR_CHIP_ADRENO_840) {
++    if (alias_rt_disabled() || NM_AIR_IS_GEN8(chip_id)) {
+         ctx->dev_info.props.has_alias_rt = false;
+     }
+-    if (chip_id == NM_AIR_CHIP_ADRENO_750 || chip_id == NM_AIR_CHIP_ADRENO_840) {
++    if (chip_id == NM_AIR_CHIP_ADRENO_750 || NM_AIR_IS_GEN8(chip_id)) {
+         // On Adreno 750 (a7xx_gen3) & Adreno 840 (a8xx_gen2), keep standard wave-0 preambles
+         // (`has_early_preamble = false`) because NativeMetal updates SP_GFX_BINDLESS_BASE across draws.
+         ctx->dev_info.props.has_early_preamble = false;
+     }
+-    if (chip_id == NM_AIR_CHIP_ADRENO_840) {
+-        // Kaanapali SM8850 silicon programs HBB=16 (Mesa 85fda3b36405 catalog constructor defaults to 15).
++    if (NM_AIR_IS_GEN8(chip_id)) {
++        // Kaanapali SM8850 silicon programs HBB=16 (Mesa 85fda3b36405 catalog constructor defaults to 15). ArtGpu programs it on Adreno 850 too.
+         ctx->dev_info.highest_bank_bit = 16;
+     }
+     ctx->dev_info_gfx = ctx->dev_info;
+diff --git a/cpp/pm4-a740/include/pm4_a740/descriptors_a740.h b/cpp/pm4-a740/include/pm4_a740/descriptors_a740.h
+--- a/cpp/pm4-a740/include/pm4_a740/descriptors_a740.h
++++ b/cpp/pm4-a740/include/pm4_a740/descriptors_a740.h
+@@ -142,7 +142,7 @@ typedef struct NmA740SamplerDescParams {
+ } NmA740SamplerDescParams;
+ 
+ /* Select active GPU chip ID for bindless descriptor packing (0 or NM_ADRENO740_CHIP_ID /
+- * NM_ADRENO750_CHIP_ID => A6XX/A7XX layout; NM_ADRENO840_CHIP_ID => A8XX Gen8 layout). */
++ * NM_ADRENO750_CHIP_ID => A6XX/A7XX layout; NM_ADRENO840/850_CHIP_ID => A8XX Gen8 layout). */
+ void nm_a740_set_descriptor_chip_id(uint32_t chip_id);
+ uint32_t nm_a740_get_descriptor_chip_id(void);
+ 
+diff --git a/cpp/pm4-a740/include/pm4_a740/ib_writer.hpp b/cpp/pm4-a740/include/pm4_a740/ib_writer.hpp
+--- a/cpp/pm4-a740/include/pm4_a740/ib_writer.hpp
++++ b/cpp/pm4-a740/include/pm4_a740/ib_writer.hpp
+@@ -303,7 +303,8 @@ public:
+     [[nodiscard]] bool hw_3d_init_emitted() const { return hw_3d_init_emitted_; }
+     [[nodiscard]] uint32_t chip_id() const { return limits_.chip_id; }
+     [[nodiscard]] bool is_a750() const { return limits_.chip_id == NM_ADRENO750_CHIP_ID; }
+-    [[nodiscard]] bool is_a8xx() const { return limits_.chip_id == NM_ADRENO840_CHIP_ID; }
++    [[nodiscard]] bool is_a8xx() const { return NM_IS_ADRENO_GEN8(limits_.chip_id); }
++    [[nodiscard]] bool is_a850() const { return limits_.chip_id == NM_ADRENO850_CHIP_ID; }
+ 
+     // Adreno 750 (a7xx_gen3, has_gmem_vpc_attr_buf = true) VPC/PC attr-buf GMEM configuration
+     // (Mesa 85fda3b36405 tu_cmd_buffer.cc:598-621, fd6_gmem_cache.h:97-105). No-op on A740.
+diff --git a/cpp/pm4-a740/src/descriptors_a740.cpp b/cpp/pm4-a740/src/descriptors_a740.cpp
+--- a/cpp/pm4-a740/src/descriptors_a740.cpp
++++ b/cpp/pm4-a740/src/descriptors_a740.cpp
+@@ -692,7 +692,7 @@ bool map_swizzle_channel(uint8_t swiz, const enum a6xx_tex_swiz base[4], int ch_
+ static std::atomic<uint32_t> g_descriptor_chip_id{NM_ADRENO740_CHIP_ID};
+ 
+ static inline bool desc_is_a8xx() {
+-    return g_descriptor_chip_id.load(std::memory_order_relaxed) == NM_ADRENO840_CHIP_ID;
++    return NM_IS_ADRENO_GEN8(g_descriptor_chip_id.load(std::memory_order_relaxed));
+ }
+ 
+ static inline enum a8xx_tex_swiz map_a6_to_a8_swiz(enum a6xx_tex_swiz s) {
+diff --git a/cpp/pm4-a740/src/emitter.cpp b/cpp/pm4-a740/src/emitter.cpp
+--- a/cpp/pm4-a740/src/emitter.cpp
++++ b/cpp/pm4-a740/src/emitter.cpp
+@@ -1837,6 +1837,9 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
+                     rs = ensure_oq_open_for_draw(dst_writer);
+                     if (rs != NM_EMIT_OK) return rs;
+                 }
++                // The command processor of Adreno 850 no longer writes the base vertex and instance of an indirect
++                // draw to the constants, so a shader that reads them would get those of an earlier draw.
++                if (dst_writer.is_a850() && pstate.vs_dp_dwords > 0u) return NM_EMIT_ERR_UNSUPPORTED_FEATURE;
+                 const uint32_t dst_off = pstate.vs_dp_dwords > 0u ? pstate.vs_dp_offset : 0u;
+                 const bool need_wfm = !pstate.indirect_wfm_done;
+                 pstate.indirect_wfm_done = true;
+@@ -1885,6 +1888,9 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
+                     rs = ensure_oq_open_for_draw(dst_writer);
+                     if (rs != NM_EMIT_OK) return rs;
+                 }
++                // The command processor of Adreno 850 no longer writes the base vertex and instance of an indirect
++                // draw to the constants, so a shader that reads them would get those of an earlier draw.
++                if (dst_writer.is_a850() && pstate.vs_dp_dwords > 0u) return NM_EMIT_ERR_UNSUPPORTED_FEATURE;
+                 const uint32_t dst_off = pstate.vs_dp_dwords > 0u ? pstate.vs_dp_offset : 0u;
+                 const bool need_wfm = !pstate.indirect_wfm_done;
+                 pstate.indirect_wfm_done = true;
+@@ -2477,7 +2483,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
+                             ? (sPreferSysmem1xEnv != 0)
+                             : (
+ #if defined(__APPLE__) && defined(TARGET_OS_IOS) && TARGET_OS_IOS
+-                                (limits.chip_id != NM_ADRENO840_CHIP_ID)
++                                !NM_IS_ADRENO_GEN8(limits.chip_id)
+ #else
+                                 false
+ #endif
+@@ -3000,7 +3006,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
+                         // exact Metal default state resets at every seam, and strict IB budget guard
+                         // so fusion NEVER forces a GMEM -> Sysmem downgrade!
+                         const uint32_t preamble_guard_dw =
+-                            (limits.chip_id == NM_ADRENO840_CHIP_ID) ? 440u : ((limits.chip_id == NM_ADRENO750_CHIP_ID) ? 392u : 344u);
++                            NM_IS_ADRENO_GEN8(limits.chip_id) ? 440u : ((limits.chip_id == NM_ADRENO750_CHIP_ID) ? 392u : 344u);
+                         const uint32_t eff_dw_limit =
+                             (limits.max_dwords_per_ib > preamble_guard_dw)
+                                 ? (limits.max_dwords_per_ib - preamble_guard_dw)
+@@ -3686,9 +3692,9 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
+                             atomic_update_max(g_fb_guard_max_draws, pass_draw_count);
+                             atomic_update_max(g_fb_guard_max_barriers, fb_fetch_barrier_count);
+                             const uint32_t fb_guard_tile_cap =
+-                                (limits.chip_id == NM_ADRENO840_CHIP_ID) ? 8u : 4u;
++                                NM_IS_ADRENO_GEN8(limits.chip_id) ? 8u : 4u;
+                             const uint64_t fb_guard_prod_cap =
+-                                (limits.chip_id == NM_ADRENO840_CHIP_ID) ? 32ULL : 12ULL;
++                                NM_IS_ADRENO_GEN8(limits.chip_id) ? 32ULL : 12ULL;
+                             if (!pre_vsc_fb_guard_disabled() &&
+                                 gmem_active_tiles > fb_guard_tile_cap &&
+                                 (pass_draw_count >= 4u ||
+@@ -3879,7 +3885,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
+                             // Adreno 840 has 16 MiB GMEM: full-screen 1179x2556 RGBA16F (EDR HDR glass)
+                             // or BGRA8+Depth is 2 tiles; keep <=4 tiles in on-chip GMEM instead of demoting to DRAM.
+                             const uint32_t max_no_vsc_tiled_tiles =
+-                                (limits.chip_id == NM_ADRENO840_CHIP_ID) ? 4u : 1u;
++                                NM_IS_ADRENO_GEN8(limits.chip_id) ? 4u : 1u;
+                             all_persistent_tiled63_1x = any_att && ok && (gmem_active_tiles > max_no_vsc_tiled_tiles);
+                             if (all_persistent_tiled63_1x && vsc_eligible_base &&
+                                 vsc_gmem_tiled_1x_enabled() && pass_draw_count >= 4u) {
+@@ -3944,7 +3950,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
+                             ? (sPreferSysmem1xPostEnv != 0)
+                             : (
+ #if defined(__APPLE__) && defined(TARGET_OS_IOS) && TARGET_OS_IOS
+-                                (limits.chip_id != NM_ADRENO840_CHIP_ID)
++                                !NM_IS_ADRENO_GEN8(limits.chip_id)
+ #else
+                                 false
+ #endif
+diff --git a/cpp/pm4-a740/src/gmem_a740.cpp b/cpp/pm4-a740/src/gmem_a740.cpp
+--- a/cpp/pm4-a740/src/gmem_a740.cpp
++++ b/cpp/pm4-a740/src/gmem_a740.cpp
+@@ -1493,7 +1493,7 @@ NmEmitStatus nm_a740_plan_gmem_tiles_mrt_for_chip_ex(uint32_t chip_id,
+     const uint32_t tile_align_h = NM_A740_TILE_ALIGN_H;
+     const uint32_t gmem_align = (1u << block_align_shift) * tile_align_w * tile_align_h;
+     const uint32_t usable_gmem_bytes =
+-        (chip_id == NM_ADRENO840_CHIP_ID) ? NM_A840_GMEM_USABLE_BYTES
++        NM_IS_ADRENO_GEN8(chip_id) ? NM_A840_GMEM_USABLE_BYTES
+         : ((chip_id == NM_ADRENO750_CHIP_ID) ? NM_A750_GMEM_USABLE_BYTES : NM_A740_GMEM_USABLE_BYTES);
+     uint32_t gmem_blocks = usable_gmem_bytes / gmem_align;
+ 
+@@ -1532,9 +1532,9 @@ NmEmitStatus nm_a740_plan_gmem_tiles_mrt_for_chip_ex(uint32_t chip_id,
+     // Floor max_h down to a multiple of tile_align_h (32 -> max 2016, never 2032 % 32 == 16;
+     // Mesa freedreno_devices.py:1079-1082 & tu_util.cc:296-304).
+     const uint32_t chip_tile_max_w =
+-        (chip_id == NM_ADRENO840_CHIP_ID) ? NM_A840_TILE_MAX_W : NM_A740_TILE_MAX_W;
++        NM_IS_ADRENO_GEN8(chip_id) ? NM_A840_TILE_MAX_W : NM_A740_TILE_MAX_W;
+     const uint32_t chip_tile_max_h =
+-        (chip_id == NM_ADRENO840_CHIP_ID) ? NM_A840_TILE_MAX_H : NM_A740_TILE_MAX_H;
++        NM_IS_ADRENO_GEN8(chip_id) ? NM_A840_TILE_MAX_H : NM_A740_TILE_MAX_H;
+     const uint32_t max_w =
+         (std::min(chip_tile_max_w, align_up_u32(rp->render_width, tile_align_w)) / tile_align_w) *
+         tile_align_w;
+diff --git a/cpp/pm4-a740/src/ib_writer.cpp b/cpp/pm4-a740/src/ib_writer.cpp
+--- a/cpp/pm4-a740/src/ib_writer.cpp
++++ b/cpp/pm4-a740/src/ib_writer.cpp
+@@ -1428,7 +1428,8 @@ NmEmitStatus IbWriter::ensure_a740_3d_static_init() {
+             SP_UNKNOWN_AB23(A8XX, .dword = 0u),
+             A6XX_TPL1_PS_ROTATION_CNTL(.dword = 0u),
+             A6XX_TPL1_PS_SWIZZLE_CNTL(.dword = 0u),
+-            PC_UNKNOWN_980B(A8XX, .dword = 0x00800280u),
++            // The driver of Android writes another value on Adreno 850.
++            PC_UNKNOWN_980B(A8XX, .dword = is_a850() ? 0x00c00280u : 0x00800280u),
+             PC_MODE_CNTL(A8XX, .dword = 0x00003f00u),
+             A6XX_SP_PERFCTR_SHADER_MASK(.dword = 0x3fu),
+             SP_GFX_USIZE(A8XX, .dword = 0u),
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -28925,7 +28925,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+ 
+     NMV2DeviceState *constDevSt = needCsBindless
+         ? (_cmdBuf->_deviceState ? _cmdBuf->_deviceState : nm_v2_state(_cmdBuf->_device)) : nil;
+-    const BOOL isA750 = constDevSt && (constDevSt->_devInfo.chip_id == NM_ADRENO750_CHIP_ID || constDevSt->_devInfo.chip_id == NM_ADRENO840_CHIP_ID);
++    const BOOL isA750 = constDevSt && (constDevSt->_devInfo.chip_id == NM_ADRENO750_CHIP_ID || NM_IS_ADRENO_GEN8(constDevSt->_devInfo.chip_id));
+     const BOOL needConstsUpload = nm_v2_disable_bindless_skip() || pipelineJustChanged || (isA750 && needCsBindless);
+ 
+     uint32_t dpWords[16] = {};
+@@ -30894,7 +30894,7 @@ static inline uint32_t nm_v2_fill_viewport_scissor_entries(
+ 
+     const BOOL emittedBindless = needVsBindless || needFsBindless || tier2JustBound;
+     NMV2DeviceState *constDevSt = emittedBindless ? nm_v2_state(_cmdBuf->_device) : nil;
+-    const BOOL isA750 = constDevSt && (constDevSt->_devInfo.chip_id == NM_ADRENO750_CHIP_ID || constDevSt->_devInfo.chip_id == NM_ADRENO840_CHIP_ID);
++    const BOOL isA750 = constDevSt && (constDevSt->_devInfo.chip_id == NM_ADRENO750_CHIP_ID || NM_IS_ADRENO_GEN8(constDevSt->_devInfo.chip_id));
+     if (pipelineJustChanged || (isA750 && emittedBindless)) {
+         if (_pipeline->_vsConstsUboIdx >= 0 && _pipeline->_vsConstantDataSize > 0) {
+             bnd.flags |= NM_V2_DRAW_BUNDLE_VS_UBO;
+@@ -32622,6 +32622,7 @@ static inline Class nm_v2_device_superclass(void) {
+ 
+ - (NSString *)name {
+     NMV2DeviceState *st = nm_v2_state(self);
++    if (st && st->_devInfo.chip_id == NM_ADRENO850_CHIP_ID) return @"Qualcomm Adreno 850 (NativeMetal V2)";
+     if (st && st->_devInfo.chip_id == NM_ADRENO840_CHIP_ID) return @"Qualcomm Adreno 840 (NativeMetal V2)";
+     if (st && st->_devInfo.chip_id == NM_ADRENO750_CHIP_ID) return @"Qualcomm Adreno 750 (NativeMetal V2)";
+     return @"Qualcomm Adreno 740 (NativeMetal V2)";
+@@ -32670,6 +32671,7 @@ static inline Class nm_v2_device_superclass(void) {
+ - (uint64_t)featureProfile { return 10002; }
+ - (NSString *)productName {
+     NMV2DeviceState *st = nm_v2_state(self);
++    if (st && st->_devInfo.chip_id == NM_ADRENO850_CHIP_ID) return @"Qualcomm Adreno 850";
+     if (st && st->_devInfo.chip_id == NM_ADRENO840_CHIP_ID) return @"Qualcomm Adreno 840";
+     if (st && st->_devInfo.chip_id == NM_ADRENO750_CHIP_ID) return @"Qualcomm Adreno 750";
+     return @"Qualcomm Adreno 740";
+@@ -32697,6 +32699,7 @@ static inline Class nm_v2_device_superclass(void) {
+ - (void)setQosLevel:(NSUInteger)level { (void)level; }
+ - (NSString *)familyName {
+     NMV2DeviceState *st = nm_v2_state(self);
++    if (st && st->_devInfo.chip_id == NM_ADRENO850_CHIP_ID) return @"Adreno850";
+     if (st && st->_devInfo.chip_id == NM_ADRENO840_CHIP_ID) return @"Adreno840";
+     if (st && st->_devInfo.chip_id == NM_ADRENO750_CHIP_ID) return @"Adreno750";
+     return @"Adreno740";
+diff --git a/rust/metal-plan/src/layout.rs b/rust/metal-plan/src/layout.rs
+--- a/rust/metal-plan/src/layout.rs
++++ b/rust/metal-plan/src/layout.rs
+@@ -2,9 +2,9 @@
+ //! GOP 3048x2032@120Hz scanout contract, and complete 10-dimension PipelineCacheKey (Phase 4 ready).
+ 
+ use native_metal_schema::{
+-    is_supported_adreno_chip, visibility_flags, ImageLayout, NmResourceDescriptor, PixelFormat,
++    is_adreno_gen8, is_supported_adreno_chip, visibility_flags, ImageLayout, NmResourceDescriptor, PixelFormat,
+     ADRENO740_CHIP_ID, ADRENO740_LINEAR_ALIGN_BGRA8, ADRENO740_LINEAR_ALIGN_RGBA16F,
+-    ADRENO750_CHIP_ID, ADRENO840_CHIP_ID, GOP_SCANOUT_HEIGHT, GOP_SCANOUT_STRIDE_BYTES, GOP_SCANOUT_WIDTH,
++    ADRENO750_CHIP_ID, GOP_SCANOUT_HEIGHT, GOP_SCANOUT_STRIDE_BYTES, GOP_SCANOUT_WIDTH,
+ };
+ 
+ /// Adreno 740 (`0x43050a01`, FD740) / Adreno 750 (`0x43051401`, FD750) GMEM hardware constants
+@@ -16,7 +16,7 @@ pub const ADRENO840_GMEM_USABLE_BYTES: u32 = 0x0100_0000; // 3 MiB - 6*48 KiB VP
+ 
+ #[inline]
+ pub const fn gmem_usable_bytes_for_chip(chip_id: u32) -> u32 {
+-    if chip_id == ADRENO840_CHIP_ID {
++    if is_adreno_gen8(chip_id) {
+         ADRENO840_GMEM_USABLE_BYTES
+     } else if chip_id == ADRENO750_CHIP_ID {
+         ADRENO750_GMEM_USABLE_BYTES
+@@ -1265,8 +1265,8 @@ pub fn decide_render_mode_for_pass_mrt_checked_for_chip(
+         max_pixels = max_pixels.min((nblocks * gmem_align) / cpp);
+     }
+ 
+-    let tile_max_w = if chip_id == ADRENO840_CHIP_ID { ADRENO840_TILE_MAX_W } else { ADRENO740_TILE_MAX_W };
+-    let tile_max_h = if chip_id == ADRENO840_CHIP_ID { ADRENO840_TILE_MAX_H } else { ADRENO740_TILE_MAX_H };
++    let tile_max_w = if is_adreno_gen8(chip_id) { ADRENO840_TILE_MAX_W } else { ADRENO740_TILE_MAX_W };
++    let tile_max_h = if is_adreno_gen8(chip_id) { ADRENO840_TILE_MAX_H } else { ADRENO740_TILE_MAX_H };
+     let max_w = (tile_max_w.min(align_up_u32(render_w, tile_align_w)) / tile_align_w)
+         * tile_align_w;
+     let max_h = (tile_max_h.min(align_up_u32(render_h, tile_align_h)) / tile_align_h)
+diff --git a/schema/include/native_metal/resource_contract.h b/schema/include/native_metal/resource_contract.h
+--- a/schema/include/native_metal/resource_contract.h
++++ b/schema/include/native_metal/resource_contract.h
+@@ -14,6 +14,10 @@ extern "C" {
+ #define NM_ADRENO740_CHIP_ID              UINT32_C(0x43050a01)
+ #define NM_ADRENO750_CHIP_ID              UINT32_C(0x43051401)
+ #define NM_ADRENO840_CHIP_ID              UINT32_C(0x44050a31)
++#define NM_ADRENO850_CHIP_ID              UINT32_C(0x44051431)
++/* Both have 18 MiB of GMEM, 3 slices and 6 CCUs, so they share every layout. Other numbers of slices have
++ * another chip id and are refused. */
++#define NM_IS_ADRENO_GEN8(chip_id)        ((chip_id) == NM_ADRENO840_CHIP_ID || (chip_id) == NM_ADRENO850_CHIP_ID)
+ #define NM_ADRENO740_GMEM_BASE            UINT64_C(0x0000000001000000)
+ #define NM_ADRENO740_GMEM_BYTES           UINT32_C(3145728)
+ #define NM_ADRENO740_VA_START             UINT64_C(0x0000000100000000)
+diff --git a/schema/rust/src/lib.rs b/schema/rust/src/lib.rs
+--- a/schema/rust/src/lib.rs
++++ b/schema/rust/src/lib.rs
+@@ -51,6 +51,14 @@ pub fn crc32_update(crc: u32, data: &[u8]) -> u32 {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn adreno850_has_three_slices() {
++        assert!(is_supported_adreno_chip(ADRENO850_CHIP_ID) && is_adreno_gen8(ADRENO850_CHIP_ID));
++        for slices in [0, 1, 2, 4] {
++            assert!(!is_supported_adreno_chip(0x4405_1401 | slices << 4));
++        }
++    }
++
+     #[test]
+     fn crc32_matches_standard_vector() {
+         assert_eq!(crc32_update(0, b"123456789"), 0xCBF4_3926);
+diff --git a/schema/rust/src/resource.rs b/schema/rust/src/resource.rs
+--- a/schema/rust/src/resource.rs
++++ b/schema/rust/src/resource.rs
+@@ -3,10 +3,17 @@ use core::mem::{align_of, offset_of, size_of};
+ pub const ADRENO740_CHIP_ID: u32 = 0x4305_0A01;
+ pub const ADRENO750_CHIP_ID: u32 = 0x4305_1401;
+ pub const ADRENO840_CHIP_ID: u32 = 0x4405_0A31;
++pub const ADRENO850_CHIP_ID: u32 = 0x4405_1431;
+ 
+ #[inline]
+ pub const fn is_supported_adreno_chip(chip_id: u32) -> bool {
+-    chip_id == ADRENO740_CHIP_ID || chip_id == ADRENO750_CHIP_ID || chip_id == ADRENO840_CHIP_ID
++    chip_id == ADRENO740_CHIP_ID || chip_id == ADRENO750_CHIP_ID || is_adreno_gen8(chip_id)
++}
++
++/// Both have 18 MiB of GMEM, 3 slices and 6 CCUs, so they share every layout.
++#[inline]
++pub const fn is_adreno_gen8(chip_id: u32) -> bool {
++    chip_id == ADRENO840_CHIP_ID || chip_id == ADRENO850_CHIP_ID
+ }
+ pub const ADRENO740_GMEM_BASE: u64 = 0x0000_0000_0100_0000;
+ pub const ADRENO740_GMEM_BYTES: u32 = 3_145_728;
+diff --git a/tools/build_ios27_bundle_macos.py b/tools/build_ios27_bundle_macos.py
+--- a/tools/build_ios27_bundle_macos.py
++++ b/tools/build_ios27_bundle_macos.py
+@@ -588,7 +588,7 @@ def main() -> int:
+         "device_verified": False,
+         "hardware_acceptance": False,
+         "target_triple": "arm64e-apple-ios27.0",
+-        "chip_target": "Adreno840 (0x44050a31, a8xx_gen2)",
++        "chip_target": "Adreno840 (0x44050a31) and Adreno850 (0x44051431), a8xx_gen2",
+         "mesa_commit": MESA_COMMIT,
+         "zero_vulkan_verified": True,
+         "zero_m2v_verified": True,

@@ -25,6 +25,12 @@ define no name twice and export only names with `art_`.
 `tests/test_platform.py` compiles `dts/sm8975.dtsi` and converts it with UniXNU, which has to be in `../UniXNU` or in
 `UNIXNU_DIR`. Without it this test is skipped.
 
+## Patches
+
+`python3 tools/native_metal.py` applies `patches/` to the pinned versions of NativeMetal and Mesa and tests the result.
+It needs the network and a compiler for Mesa, so `tools/check.py` leaves it out. GitHub runs it when a patch changes.
+[NativeMetal on Adreno 850](native-metal.md) says what it shows.
+
 ## What they do not show
 
 The models were written from the same facts as the kits. They find mistakes in the logic. They cannot show that a fact

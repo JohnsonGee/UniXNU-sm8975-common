@@ -21,6 +21,8 @@ For the Snapdragon 8 Elite Extreme Gen 6 (SM8975, code name Art) and ports of XN
 | [`kits/ArtDisplay`](docs/kits/display.md) | Two screens through the firmware of the display processor: panels, on and off, pictures, start and stop |
 | [`kits/ArtCamera`](docs/kits/camera.md) | CSI PHYs, RAW capture, test pattern |
 
+[`patches/`](docs/native-metal.md) teach NativeMetal, the Metal driver of UniXNU, and the compiler of Mesa that it uses about Adreno 850, in about 200 lines.
+
 `dts/`, `soc.toml` and `configs/` describe the processors, interrupts and timer for UniXNU.
 
 Video and the modem protocols are missing, see the [roadmap](docs/roadmap.md).

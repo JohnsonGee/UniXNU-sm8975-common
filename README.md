@@ -23,6 +23,8 @@ Snapdragon 8 Elite Extreme Gen 6（SM8975，代号 Art）的裸机驱动库，�
 | [`kits/ArtDisplay`](docs/kits/display.md) | 两块屏幕：面板描述、开关、送帧，显示协处理器启停 | 屏幕硬件由显示固件控制，这里和它通信 |
 | [`kits/ArtCamera`](docs/kits/camera.md) | CSI PHY、RAW 图像接收、测试图案 | 不含图像处理 |
 
+[`patches/`](docs/native-metal.md) 让 UniXNU 的 Metal 驱动 NativeMetal 和它用的 Mesa 编译器认识 Adreno 850，改动约 200 行。
+
 `dts/`、`soc.toml` 和 `configs/` 是 UniXNU 读取的芯片描述，包括处理器、中断控制器和计时器。
 
 视频编解码和基带协议还没有做，顺序见[路线图](docs/roadmap.md)。

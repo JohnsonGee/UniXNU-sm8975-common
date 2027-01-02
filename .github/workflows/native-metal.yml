@@ -1,0 +1,46 @@
+name: NativeMetal
+
+# Builds the compiler of Mesa, so it runs only for changes that it can judge.
+on:
+  push:
+    paths:
+      - .github/workflows/native-metal.yml
+      - kits/ArtGpu/GpuSetup.c
+      - patches/**
+      - tests/native_metal/**
+      - tools/native_metal.py
+  pull_request:
+    paths:
+      - .github/workflows/native-metal.yml
+      - kits/ArtGpu/GpuSetup.c
+      - patches/**
+      - tests/native_metal/**
+      - tools/native_metal.py
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y bison flex ninja-build libdrm-dev libxml2-dev libarchive-dev
+          liblua5.4-dev libexpat1-dev libzstd-dev zlib1g-dev
+      - run: python3 -m venv ../python && ../python/bin/pip install meson==1.13.1 mako==1.4.3 pyyaml==6.0.5 packaging
+      - run: echo "$PWD/../python/bin" >> "$GITHUB_PATH"
+      - run: python3 tools/native_metal.py
+
+  # Only this part needs the SDK of Apple. It compiles and does not link the bundle.
+  driver:
+    runs-on: macos-26-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/native_metal.py driver

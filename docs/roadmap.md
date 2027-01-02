@@ -18,6 +18,7 @@
 | S4 传感器：经 ADSP 发现传感器、开关和读数 | ✅ |
 | S13 传感器：ADSP 从我们这里读取配置文件的服务（FastRPC），能改的只有内存里的一个文件夹 | ✅ |
 | GPU 电源处理器、初始化和命令提交 | ✅ |
+| Metal 驱动 NativeMetal 为 Adreno 850 生成命令和着色器（[补丁和依据](native-metal.md)） | ✅ |
 | RAW 图像接收和 CSI PHY | ✅ |
 
 ## 接下来

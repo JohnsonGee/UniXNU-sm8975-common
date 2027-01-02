@@ -34,7 +34,7 @@ The registers, waits, messages and vote formulas were compared with the `msm_kgs
 
 ## Start and commands
 
-The same kit resets the SMMU of Adreno 850 v2, sets up the GPU and runs commands that a user space driver has built. It does not build commands itself. `Gpu.h` states the order of the calls and what the board does between them. The board supplies the two firmware files `gen81100_sqe.fw` and `gen81100_aqe.fw`, the memory and its address space, and has the secure world start `gen81100_zap.mbn`.
+The same kit resets the SMMU of Adreno 850 v2, sets up the GPU and runs commands that a user space driver has built. It does not build commands itself, [NativeMetal](../native-metal.md) does. `Gpu.h` states the order of the calls and what the board does between them. The board supplies the two firmware files `gen81100_sqe.fw` and `gen81100_aqe.fw`, the memory and its address space, and has the secure world start `gen81100_zap.mbn`.
 
 - `GpuSmmu.c` lets every stream fault, turns off all contexts and drops all translations. [ArmSmmu4K of UniXNU](https://github.com/UniXNU/ArmSmmu4K) expects this before it programs a context. It is needed each time after the `GPU_CX` domain was turned on.
 - `GpuSetup.c` writes memory ranges, work arounds, clock gating and the 57 ranges of registers that commands from user space cannot reach, and reads the ranges back. It reads at run time which of the up to four slices exist and whether LPAC works.
