@@ -10,7 +10,7 @@ extern "C" {
 #endif
 
 // Each processor is a client and has signals of its own.
-enum { ART_CLIENT_AOSS = 0, ART_CLIENT_MODEM = 2, ART_CLIENT_ADSP = 3 };
+enum { ART_CLIENT_AOSS = 0, ART_CLIENT_MODEM = 2, ART_CLIENT_ADSP = 3, ART_CLIENT_DCP = 13 };
 
 struct ArtSignal {
     uint16_t client, number;

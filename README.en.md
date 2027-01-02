@@ -16,11 +16,12 @@ For the Snapdragon 8 Elite Extreme Gen 6 (SM8975, code name Art) and ports of XN
 | [`kits/ArtLinks`](docs/kits/links.md) | I²C, UFS, USB and PCIe with their PHYs |
 | [`kits/ArtRemote`](docs/kits/remote.md) | Shared memory, signals between processors, GLINK channels, QRTR messages and services, start and stop of the ADSP |
 | [`kits/ArtGpu`](docs/kits/gpu.md) | Power processor, setup and command submission of Adreno 850 v2 |
+| [`kits/ArtDisplay`](docs/kits/display.md) | Two screens through the firmware of the display processor: panels, on and off, pictures, start and stop |
 | [`kits/ArtCamera`](docs/kits/camera.md) | CSI PHYs, RAW capture, test pattern |
 
 `dts/`, `soc.toml` and `configs/` describe the processors, interrupts and timer for UniXNU.
 
-Display, audio routing, video and the modem protocols are missing, see the [roadmap](docs/roadmap.md).
+Audio routing, video and the modem protocols are missing, see the [roadmap](docs/roadmap.md).
 
 - The kits know no phone. Pins, voltage limits and addresses come from the device repository.
 - They are plain C11 without allocation and without any dependency, not even on `memset`.

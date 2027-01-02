@@ -291,6 +291,7 @@ class Device(Memory):
 class Peer:
     """The other end of the shared bits, as the firmware of a processor does it."""
     names = ("rdbg", "slave-kernel", "sleepstate_see")
+    theirs, ours = THEIRS, OURS  # items
 
     def __init__(self, device, version=1, features=1, host=ADSP, names=names, size=340):
         self.device, self.version, self.features, self.host = device, version, features, host
@@ -302,7 +303,7 @@ class Peer:
     def boot(self):
         device = self.device
         if self.at is None:
-            self.at = device.allocate(self.host, THEIRS, self.size)
+            self.at = device.allocate(self.host, self.theirs, self.size)
         else:
             self.flags ^= 1
         for i in range(0, self.size, 4):
@@ -317,7 +318,7 @@ class Peer:
         self.device.set(self.at + 36 + 20*self.names.index(name), levels)
 
     def signal(self):
-        begin, end = self.device.mine[OURS]
+        begin, end = self.device.mine[self.ours]
         words = [self.device.get(at) for at in range(begin, end, 4)]
         names = bytes(self.device.data[begin + 20:begin + 36]), bytes(self.device.data[begin + 40:begin + 56])
         if (words[0], words[2], words[3]) != (0x504d5324, self.host << 16, 16 | 2 << 16) or end - begin != 340:
