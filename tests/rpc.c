@@ -17,13 +17,13 @@ static void write_ipcc(void *context, uint32_t offset, uint32_t value)
 
 static void arguments(void)
 {
-    static uint64_t pages[2][0x2000 / 8];
+    static uint64_t pages[2][0x3000 / 8];
     const struct ArtIo io = bridge(1);
     uint32_t message[97] = {0};
     struct ArtChannel channel = {"a", ART_RPC_RECEIVE, 2, 0, 0};
     struct ArtGlink link = {.channels = &channel, .count = 1};
-    const struct ArtRpcMemory good[2] = {{pages[0], 0x4000, 0x1000}, {pages[1], 0x5000, 0x2000}};
-    const struct ArtFile file = {"a", "b", 1};
+    const struct ArtRpcMemory good[2] = {{pages[0], 0x4000, 0x1000}, {pages[1], 0x5000, 0x3000}};
+    const struct ArtFile file = {"a", "b", 1, 0};
     struct ArtRpcCall call = {1, 2, 1, 1, {4, 4}};
     uint8_t *parts[ART_RPC_PARTS];
     struct ArtRpc rpc = {0};
@@ -49,7 +49,7 @@ static void arguments(void)
         default: bad[1].address = 0x3000; break;     // over the other one
         }
         require(!art_rpc_open(&rpc, &link, 0, message, 388, bad, ART_RPC_ROOT));
-        require(!art_files_open(&files, &link, 0, ART_RPC_ROOT, bad, &file, 1));
+        require(!art_files_open(&files, &link, 0, ART_RPC_ROOT, bad, &file, 1, 0));
     }
     for (unsigned i = 0; i < 3; ++i) {
         struct ArtRpc *const r = i ? &rpc : 0;
@@ -77,20 +77,50 @@ static void arguments(void)
     require(art_rpc_prepare(&rpc, 0, &call, parts) && parts[1] == (uint8_t *)pages[0] + 0xf80);
     require(!art_rpc_answer(&rpc, 0, &result) && !art_rpc_answer(&rpc, 0, 0) && !art_rpc_answer(&rpc, 2, &result));
 
-    require(!art_files_open(0, &link, 0, ART_RPC_ROOT, good, &file, 1) && !art_files_feed(0, ART_GLINK_NOTHING, 0));
-    require(!art_files_open(&files, &link, 0, ART_RPC_ROOT, 0, &file, 1));
-    require(!art_files_open(&files, &link, 0, ART_RPC_ROOT, good, 0, 1));
+    require(!art_files_open(0, &link, 0, ART_RPC_ROOT, good, &file, 1, 0) && !art_files_feed(0, ART_GLINK_NOTHING, 0));
+    require(!art_files_open(&files, &link, 0, ART_RPC_ROOT, 0, &file, 1, 0));
+    require(!art_files_open(&files, &link, 0, ART_RPC_ROOT, good, 0, 1, 0));
     for (unsigned i = 0; i < 4; ++i) {
-        const struct ArtFile bad[] = {{0, "b", 1}, {"", "b", 1}, {"a", 0, 1}, {"a", "b", 0x80000000}};
-        require(!art_files_open(&files, &link, 0, ART_RPC_ROOT, good, &bad[i], 1));
+        const struct ArtFile bad[] = {{0, "b", 1, 0}, {"", "b", 1, 0}, {"a", 0, 1, 0}, {"a", "b", 0x80000000, 0}};
+        require(!art_files_open(&files, &link, 0, ART_RPC_ROOT, good, &bad[i], 1, 0));
     }
-    const struct ArtRpcMemory small[2] = {good[0], {pages[1], 0x5000, 0x1000}};
-    require(!art_files_open(&files, &link, 0, ART_RPC_ROOT, small, &file, 1));
-    const struct ArtFile empty = {"a", 0, 0};
-    require(art_files_open(&files, &link, 0, ART_RPC_ROOT, good, &empty, 1));
-    require(art_files_open(&files, &link, 0, ART_RPC_ROOT, good, 0, 0));
+    const struct ArtRpcMemory small[2] = {good[0], {pages[1], 0x5000, 0x2000}};
+    require(!art_files_open(&files, &link, 0, ART_RPC_ROOT, small, &file, 1, 0));
+    const struct ArtFile empty = {"a", 0, 0, 0};
+    require(art_files_open(&files, &link, 0, ART_RPC_ROOT, good, &empty, 1, 0));
+    require(art_files_open(&files, &link, 0, ART_RPC_ROOT, good, 0, 0, 0));
     art_files_run(0, 0);
     art_files_run(&files, 0);
+}
+
+static void folders(void)
+{
+    struct ArtFolder folder = {0};
+    struct ArtFolderFile files[2];
+    struct ArtFolderBlock blocks[3];
+    uint8_t data[3*ART_FOLDER_DATA + 1] = {1};
+    char name[ART_FOLDER_NAME + 1];
+    uint32_t file;
+    memset(name, 'x', sizeof(name));
+    name[ART_FOLDER_NAME] = 0;
+    require(!art_folder_add(0, "a", 0, 0) && !art_folder_add(&folder, "a", 0, 0) && !art_folder_below(0, "/a"));
+    require(!art_folder_open(0, "/a/", files, 2, blocks, 3) && !art_folder_open(&folder, 0, files, 2, blocks, 3));
+    require(!art_folder_open(&folder, "", files, 2, blocks, 3) && !art_folder_open(&folder, "a/", files, 2, blocks, 3));
+    require(!art_folder_open(&folder, "/a", files, 2, blocks, 3) && !art_folder_open(&folder, "/a/", 0, 2, blocks, 3));
+    require(!art_folder_open(&folder, "/a/", files, 0, blocks, 3) && !art_folder_open(&folder, "/a/", files, 2, 0, 3));
+    require(!art_folder_open(&folder, "/a/", files, 2, blocks, 0) && !folder.files);
+    require(art_folder_open(&folder, "/a/", files, 2, blocks, 3));
+    require(!art_folder_add(&folder, 0, 0, 0) && !art_folder_add(&folder, "a", 0, 1));
+    require(!art_folder_add(&folder, name, 0, 0));
+    require(!art_folder_add(&folder, "a", data, sizeof(data)) && !folder.count && folder.free == 3 && folder.full == 1);
+    require(art_folder_add(&folder, name + 1, data, sizeof(data) - 1) && !folder.free);
+    require(!art_folder_add(&folder, name + 1, 0, 0));
+    require(art_folder_add(&folder, "b/c", 0, 0) && !art_folder_add(&folder, "d", 0, 0) && folder.count == 2);
+    require(!art_folder_find(&folder, name + 1, &file) && !art_folder_rename(&folder, file, "b/c"));
+    require(!art_folder_find(&folder, "b/c", &file) && !art_folder_rename(&folder, file, "b/c") && folder.count == 1);
+    require(art_folder_rename(&folder, file, name) == 22 && art_folder_rename(&folder, file, "../a") == 22);
+    require(art_folder_write(&folder, file, 0x7fffffff, data, 1) == 22 && !art_folder_write(&folder, file, 0, data, 0));
+    require(!memcmp(&folder.blocks[files[file].first].data, data, ART_FOLDER_DATA));
 }
 
 static char *string(void)
@@ -105,6 +135,7 @@ static char *string(void)
 int main(void)
 {
     arguments();
+    folders();
     static struct ArtFiles files;
     struct ArtSmem smem = {0};
     const struct ArtIo memory = bridge(5), lock = {&cookie, read_lock, write_lock, pause_once, 5};
@@ -112,6 +143,8 @@ int main(void)
     struct ArtGlink link = {0};
     struct ArtChannel channels[2] = {{"x", 64, 1, 0, 0}, {"fastrpcglink-apps-dsp", ART_RPC_RECEIVE, 4, 0, 0}};
     struct ArtFile list[FILES];
+    struct ArtFolder folder = {0};
+    char *folder_name = 0;
     struct ArtRpcMemory parts[ART_RPC_CALLS] = {{0}};
     uint32_t count = 0;
     uint64_t now = 0;
@@ -138,13 +171,45 @@ int main(void)
             uint8_t *const data = malloc(bytes ? bytes : 1);
             for (uint32_t i = 0; i < bytes; ++i) data[i] = (uint8_t)number();
             list[count].data = data;
+            list[count].date = 0;
             list[count++].bytes = bytes;
             n = 0;
+        } else if (op == 'Y') {  // the date of the last one
+            require(count);
+            list[count - 1].date = number();
+            n = 0;
+        } else if (op == 'F') {  // a folder that can be changed: name, files, blocks
+            folder_name = string();
+            const uint32_t places = number(), blocks = number();
+            results[0] = art_folder_open(&folder, folder_name, malloc(places*sizeof(struct ArtFolderFile)), places,
+                                         malloc(blocks*sizeof(struct ArtFolderBlock)), blocks);
+        } else if (op == 'D') {  // one more file in it
+            char *const name = string();
+            const uint32_t bytes = number();
+            uint8_t *const data = malloc(bytes ? bytes : 1);
+            for (uint32_t i = 0; i < bytes; ++i) data[i] = (uint8_t)number();
+            results[0] = art_folder_add(&folder, name, data, bytes);
+            free(name);
+            free(data);
+        } else if (op == 'K') {  // counts, then a file: its name and content, or nothing
+            const uint32_t i = number();
+            printf("= %x %x %x %x %x", folder.places, folder.count, folder.free, folder.changes, folder.full);
+            if (i < folder.places && *folder.files[i].name) {
+                const struct ArtFolderFile *const file = &folder.files[i];
+                printf(" %x", (uint32_t)strlen(file->name));
+                for (const char *c = file->name; *c; ++c) printf(" %x", *c);
+                uint8_t one;
+                for (uint32_t at = 0; art_folder_read(&folder, i, at, &one, 1); ++at) printf(" %x", one);
+            }
+            puts("");
+            fflush(stdout);
+            continue;
         } else if (op == 'H') {  // a new start of the ADSP
             const struct ArtSignal signal = {3, 0};
             const enum ArtRpcProgram program = (enum ArtRpcProgram)number();
             results[0] = art_glink_open(&link, &smem, &ipcc, 2, signal, false, channels, 2);
-            results[1] = results[0] && art_files_open(&files, &link, CHANNEL, program, parts, list, count);
+            results[1] = results[0] && art_files_open(&files, &link, CHANNEL, program, parts, list, count,
+                                                       &folder);
             n = 2;
         } else if (op == 'T') {
             now += number();
@@ -190,6 +255,9 @@ int main(void)
         free((void *)(uintptr_t)list[i].name);
         free((void *)(uintptr_t)list[i].data);
     }
+    free(folder.files);
+    free(folder.blocks);
+    free(folder_name);
     for (unsigned i = 0; i < ART_RPC_CALLS; ++i) free(parts[i].data);
     return 0;
 }

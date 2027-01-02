@@ -10,17 +10,18 @@ import rpc
 from bridge import Bridge, Violation
 from remote import RemoteBridge
 from rpc import KERNEL, LISTENER, REGISTRY, REPORT_TO, Request, RpcService
-from rpc import fopen, fopen_in, fread, load, simple, text, words
+from rpc import fopen, fopen_in, fread, fremove, frename, fwrite, load, save, simple, text, words
 import test_glink as glink
 from test_qrtr import Large
 
 ATTACH, BEGIN, FIND, REPORT, READY = range(5)
-NONE, NO_FILE, BAD_NUMBER, NO_MEMORY, BAD_REQUEST, UNKNOWN, BAD_VALUE, TOO_MANY, READ_ONLY = \
-    0, 2, 9, 12, 14, 20, 22, 24, 30
+NONE, NO_FILE, BAD_NUMBER, NO_MEMORY, BAD_REQUEST, BUSY, UNKNOWN, BAD_VALUE, TOO_MANY, NO_ROOM, READ_ONLY = \
+    0, 2, 9, 12, 14, 16, 20, 22, 24, 28, 30
 STREAM = 5 << 56                 # number of the stream at the IOMMU
 BASES = STREAM | 0x4000_0000, STREAM | 0x4100_0000
-SIZES = 0x1000, 0x6000
+SIZES = 0x1000, 0x7000
 CONFIG, FOLDER = "/vendor/etc/sensors/sns_reg_config", "/odm/etc/sensors/config/"
+SAVED = "/mnt/vendor/persist/sensors/registry/"     # what the program for sensors changes
 START = [(KERNEL, 0), (LISTENER, 3), (REGISTRY, 0), (LISTENER, 4), (REPORT_TO, 0)]
 
 
@@ -46,11 +47,11 @@ class Ram:
 
 
 class FilesTest(Bridge):
-    source = RemoteBridge.source + " ArtRemote/Rpc.c ArtRemote/Files.c"
+    source = RemoteBridge.source + " ArtRemote/Rpc.c ArtRemote/Files.c ArtRemote/Folder.c"
     harness = "rpc.c"
     sizes = SIZES
 
-    def attach(self, files=(), program=None, sizes=SIZES, lent=(64, 64, 64), ring=0x1000):
+    def attach(self, files=(), program=None, sizes=SIZES, lent=(64, 64, 64), ring=0x1000, saved=None, room=(16, 64)):
         device = self.start(Large())
         self.assertEqual(self.call("o", device.size), [1])
         self.sizes, self.files = sizes, dict(files)
@@ -58,6 +59,10 @@ class FilesTest(Bridge):
             self.call("B", i, base & 0xffffffff, base >> 32, size)
         for name, data in self.files.items():
             self.call("A", len(name), *name.encode(), len(data), *data)
+        if saved is not None:
+            self.assertEqual(self.call("F", len(SAVED), *SAVED.encode(), *room), [1])
+            for name, data in saved.items():
+                self.assertEqual(self.call("D", len(name), *name.encode(), len(data), *data), [1])
         self.dsp = RpcService(device, ring, Ram(self), program)
         self.assertEqual(self.call("H", rpc.SENSORS), [1, 1])
         self.dsp.start()
@@ -108,6 +113,17 @@ class FilesTest(Bridge):
             self.assertEqual(error, 0)
             return (yield from work(part))
         return self.finish(whole())
+
+    def saved(self):
+        """What is in the folder"""
+        places, count, self.free, self.changes, self.full, *_ = self.call("K", 0xffffffff)
+        found = {}
+        for i in range(places):
+            _, _, _, _, _, *file = self.call("K", i)
+            if file:
+                found[bytes(file[1:1 + file[0]]).decode()] = bytes(file[1 + file[0]:])
+        self.assertEqual(len(found), count)
+        return found
 
     def refusal(self, **counts):
         """What was counted since the last time"""
@@ -250,7 +266,7 @@ class FilesTest(Bridge):
         """Pieces of any size, with the end when a piece is not full"""
         data = bytes(range(256))*5
         self.connect({"/a": data})
-        for size in 1, 7, 255, 256, 1279, 1280, 1281, SIZES[1] - 0x1000 - 32:
+        for size in 1, 7, 255, 256, 1279, 1280, 1281, SIZES[1] - 0x2000 - 32:
             def pieces(part):
                 _, number = yield from fopen(part, "/a")
                 got = []
@@ -273,7 +289,7 @@ class FilesTest(Bridge):
         def work(part):
             _, number = yield from fopen(part, "/a")
             results = []
-            for size in SIZES[1] - 0x1000, 0x10000, 0x7fffffff:
+            for size in SIZES[1] - 0x2000, 0x10000, 0x7fffffff:
                 result, _ = yield Request(part, rpc.FREAD, [words(number, size)], [8, size])
                 results.append(result)
             return results, (yield from fread(part, number, 200))
@@ -436,7 +452,7 @@ class FilesTest(Bridge):
             yield dict(scalars=code(31, 0, 0), data=b"")               # no number of a method
             yield dict(scalars=code(31, 1, 0), data=rpc.pack([b"\3\0\0"]))
             yield dict(scalars=code(31, 1, 0), data=rpc.pack([words(rpc.FREAD)]))
-            yield dict(data=good.data + bytes(1024 - len(good.data) + 1))  # longer than there is room for
+            yield dict(data=good.data + bytes(0x1100 - len(good.data) + 1))  # longer than there is room for
             for ins in ([words(3), text("/a"), text("r")], [words(3, 2), b"/a", text("r")],
                         [words(3, 2), b"", text("r")], [words(3, 2), text("/a"), b"r"], [b"", text("/a"), text("r")]):
                 yield dict(data=rpc.pack(ins) + words(4))
@@ -489,6 +505,200 @@ class FilesTest(Bridge):
         finally:
             rpc.unpack = original
         self.assertEqual(self.do(lambda part: load(part, "/a")) or b"", b"0123456789"*30)
+
+    # The folder that can be changed
+
+    def test_save(self):
+        """As the program for sensors saves a group, also over a restart of the ADSP"""
+        groups = {"registry/old": b"factory", "registry/same": b"kept", "sns_reg_version": b"2"}
+        dsp = self.connect({"/a": b"1"}, saved=groups)
+        data = bytes(range(256))*40
+
+        def work(part):
+            self.assertEqual((yield from load(part, SAVED + "registry/old")), b"factory")
+            self.assertEqual((yield from save(part, SAVED, "registry/old", b"new")), 0)
+            self.assertEqual((yield from save(part, SAVED, "registry/long", data)), 0)
+            self.assertEqual((yield from save(part, SAVED, "registry/empty", b"")), 0)
+            result, number = yield from fopen_in(part, SAVED + "DIR", "w")   # its test, which it may leave behind
+            self.assertEqual((result, (yield from simple(part, rpc.FCLOSE, number))), (0, 0))
+            self.assertEqual((yield from fremove(part, SAVED + "DIR")), 0)
+            self.assertEqual((yield from fopen_in(part, SAVED + "half", "w"))[0], 0)
+            return (yield from load(part, SAVED + "registry/long"))
+        self.assertEqual(self.do(work), data)
+        want = {"registry/old": b"new", "registry/same": b"kept", "sns_reg_version": b"2", "registry/long": data,
+                "registry/empty": b"", "half": b""}
+        self.assertEqual(self.saved(), want)
+        self.assertEqual(self.call("H", rpc.SENSORS), [1, 1])
+        dsp.restart()
+        dsp.records.clear()
+        dsp.cursor(3, 0)
+        dsp.name(dsp.number, "fastrpcglink-apps-dsp")
+        dsp.say(glink.OPEN_SEEN, 2)
+        dsp.lend(64, 64)
+        self.run_all()
+        self.assertEqual(self.do(lambda part: load(part, SAVED + "registry/old")), b"new")
+        self.assertEqual(self.do(lambda part: fremove(part, SAVED + "half")), 0)   # nobody has it open any more
+        del want["half"]
+        self.assertEqual(self.saved(), want)
+
+    def test_only_the_folder(self):
+        """No name leads out of the folder, and the files of the list stay as they are."""
+        self.connect({"/a": b"1", SAVED + "fixed": b"2"}, saved={"b": b"3"})
+        outside = ("/a", "/new", SAVED[:-1], SAVED[1:] + "b", "/mnt/vendor/persist/sensors/other", SAVED + "fixed", "")
+        bad = ("", ".", "..", "../a", "x/../../a", "./b", "x//b", "/b", "b/", "x/.", "x/..", "n"*128)
+
+        def work(part):
+            for name in outside:
+                for mode in "w", "a", "r+", "wb":
+                    self.assertEqual((yield from fopen(part, name, mode)), (READ_ONLY, None), name)
+                self.assertEqual((yield from fremove(part, name)), READ_ONLY)
+                self.assertEqual((yield from frename(part, name, SAVED + "c")), READ_ONLY)
+                self.assertEqual((yield from frename(part, SAVED + "b", name)), READ_ONLY)
+            for name in bad:
+                self.assertEqual((yield from fopen(part, SAVED + name, "r")), (NO_FILE, None))
+                self.assertEqual((yield from fopen(part, SAVED + name, "w")), (BAD_VALUE, None), name)
+                self.assertEqual((yield from fremove(part, SAVED + name)), NO_FILE)
+                self.assertEqual((yield from frename(part, SAVED + "b", SAVED + name)), BAD_VALUE)
+            self.assertEqual((yield from fopen(part, SAVED + "b", "")), (BAD_VALUE, None))
+            self.assertEqual((yield from fopen(part, SAVED + "none", "r+")), (NO_FILE, None))
+            self.assertEqual((yield from fopen(part, SAVED + "n"*127, "w"))[0], 0)
+            for name, result in (SAVED + "registry", 0), ("/other", READ_ONLY):
+                answer = yield Request(part, rpc.MKDIR, [words(len(name) + 1, 0o770), text(name)])
+                self.assertEqual(answer[0], result)
+            left = yield from load(part, "/a")
+            left += yield from load(part, SAVED + "fixed")
+            return left + (yield from load(part, SAVED + "b"))
+        self.assertEqual(self.do(work), b"123")
+        self.assertEqual(self.saved(), {"b": b"3", "n"*127: b""})
+
+    def test_ways_to_open(self):
+        """Reading and writing as the mode says, each open file with its own place"""
+        self.connect(saved={"a": b"0123456789"})
+
+        def work(part):
+            name, story = SAVED + "a", []
+            _, reader = yield from fopen(part, name, "r")
+            _, both = yield from fopen(part, name, "rb+")
+            _, more = yield from fopen(part, name, "a")
+            self.assertEqual((yield from fwrite(part, reader, b"x")), (BAD_NUMBER, None))
+            self.assertEqual((yield from fread(part, more, 1))[0], BAD_NUMBER)
+            self.assertEqual((yield from fwrite(part, both, b"ab")), (0, 2))
+            self.assertEqual((yield from fwrite(part, more, b"end")), (0, 3))
+            story.append((yield from fread(part, both, 3))[1])
+            story.append((yield from fread(part, reader, 100))[1])
+            self.assertEqual((yield from fwrite(part, both, b"abc", 4)), (BAD_VALUE, None))
+            self.assertEqual((yield from fwrite(part, both, b"abc", 0)), (0, 0))
+            self.assertEqual((yield from simple(part, rpc.FSYNC, both)), 0)
+            for size, result in (4, 0), (0x80000000, BAD_VALUE):
+                answer = yield Request(part, rpc.FTRUNC, [words(both, size)])
+                self.assertEqual(answer[0], result)
+            self.assertEqual((yield Request(part, rpc.FTRUNC, [words(reader, 0)]))[0], BAD_NUMBER)
+            self.assertEqual((yield from simple(part, rpc.FLEN, reader, out="Q")), (0, 4))
+            yield from simple(part, rpc.FSEEK, both, 7, 0)
+            self.assertEqual((yield from fwrite(part, both, b"z")), (0, 1))    # zeros before it
+            story.append((yield from load(part, name)))
+            # Its name can not change while it is open.
+            self.assertEqual((yield from fremove(part, name)), BUSY)
+            self.assertEqual((yield from frename(part, name, SAVED + "b")), BUSY)
+            _, other = yield from fopen(part, SAVED + "b", "w+")
+            self.assertEqual((yield from fwrite(part, other, b"b\nc")), (0, 3))
+            yield from simple(part, rpc.REWIND, other)
+            story.append((yield Request(part, rpc.FGETS, [words(other, 9)], [4, 9]))[1])
+            yield from simple(part, rpc.FCLOSE, other)
+            self.assertEqual((yield from frename(part, SAVED + "b", name)), BUSY)
+            for number in reader, both, more:
+                yield from simple(part, rpc.FCLOSE, number)
+            self.assertEqual((yield from frename(part, SAVED + "b", name)), 0)
+            result, parts = yield Request(part, rpc.STAT, [words(len(name) + 1), text(name)], [96])
+            story.append((result, struct.unpack_from("<2I", parts[0], 24), struct.unpack_from("<Q", parts[0], 40)))
+            return story
+        self.assertEqual(self.do(work), [b"234", b"ab23456789end", b"ab23\0\0\0z", [bytes(4), b"b\n" + bytes(7)],
+                                         (0, (0o100644, 1), (3,))])
+        self.assertEqual(self.saved(), {"a": b"b\nc"})
+
+    def test_full(self):
+        """Without room an old file stays as it was."""
+        self.connect(saved={"a": b"a"*508, "b": b"b"*509}, room=(3, 5))
+
+        def work(part):
+            self.assertEqual((yield from save(part, SAVED, "a", b"n"*1016)), 0)   # now there are 4 blocks
+            self.assertEqual((yield from save(part, SAVED, "b", b"n"*509)), NO_ROOM)
+            self.assertEqual((yield from save(part, SAVED, "b", b"n"*508)), 0)
+            self.assertEqual((yield from fopen(part, SAVED + "c", "w"))[0], 0)
+            self.assertEqual((yield from fopen(part, SAVED + "d", "w")), (NO_ROOM, None))
+        self.do(work)
+        self.assertEqual(self.saved(), {"a": b"n"*1016, "b": b"n"*508, "c": b""})
+        self.assertEqual((self.free, self.full), (2, 2))
+
+    def test_any_order(self):
+        """Random changes, compared with files that Python keeps"""
+        rng = random.Random(11)
+        room = 40
+        self.connect(saved={}, room=(6, room))
+        want, names = {}, [f"f{i}" for i in range(8)]
+
+        def blocks():
+            return sum(-(-len(data) // 508) for data in want.values())
+
+        def work(part):
+            for _ in range(70):
+                name = rng.choice(names)
+                path = SAVED + name
+                kind = rng.randrange(10)
+                if kind == 0:
+                    self.assertEqual((yield from fremove(part, path)), 0 if name in want else NO_FILE)
+                    want.pop(name, None)
+                elif kind == 1:
+                    new = rng.choice(names)
+                    self.assertEqual((yield from frename(part, path, SAVED + new)), 0 if name in want else NO_FILE)
+                    if name in want:
+                        want[new] = want.pop(name)
+                elif kind < 4:
+                    data = yield from load(part, path, 700)
+                    self.assertEqual(data, bytes(want[name]) if name in want else None)
+                else:
+                    mode = rng.choice(("w", "a", "r+"))
+                    result, number = yield from fopen(part, path, mode)
+                    if name not in want and mode == "r+" or name not in want and len(want) == 6:
+                        self.assertEqual(result, NO_FILE if mode == "r+" else NO_ROOM)
+                        continue
+                    self.assertEqual(result, 0)
+                    data = want.setdefault(name, bytearray())
+                    if mode == "w":
+                        data.clear()
+                    for _ in range(rng.randrange(4)):
+                        at = rng.randrange(len(data) + 600) if mode != "a" else len(data)
+                        if mode != "a":
+                            self.assertEqual((yield from simple(part, rpc.FSEEK, number, at, 0)), 0)
+                        if rng.random() < .3:
+                            size = rng.randrange(3000)
+                            result = (yield Request(part, rpc.FTRUNC, [words(number, size)]))[0]
+                            before, after = bytes(data), data[:size] + bytes(max(size - len(data), 0))
+                        else:
+                            more = rng.randbytes(rng.randrange(1, 3000))
+                            result = (yield from fwrite(part, number, more))[0]
+                            before = bytes(data)
+                            after = data[:at] + bytes(max(at - len(data), 0)) + more + data[at + len(more):]
+                        data[:] = after
+                        if blocks() > room:
+                            self.assertEqual(result, NO_ROOM)
+                            data[:] = before
+                        else:
+                            self.assertEqual(result, 0)
+                    yield from simple(part, rpc.FCLOSE, number)
+        for _ in range(10):
+            self.do(work)
+        self.assertEqual(self.saved(), {name: bytes(data) for name, data in want.items()})
+        self.assertEqual(self.free, room - blocks())
+        self.assertGreater(self.full, 5)
+
+    def test_dates(self):
+        """The program compares the dates of its settings with those of its last start."""
+        dsp = self.attach({"/a": b"1"})
+        self.call("Y", 0x6a000001)
+        self.run_all()
+        result, parts = self.do(lambda part: (yield Request(part, rpc.STAT, [words(3), text("/a")], [96])))
+        self.assertEqual((result, struct.unpack_from("<6q", parts[0], 48)), (0, (0x6a000001, 0)*3))
 
     def test_changed_memory(self):
         """The ADSP writes over a request as soon as it has sent it."""

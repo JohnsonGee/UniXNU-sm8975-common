@@ -82,7 +82,7 @@ Only known on a running device: the node numbers, the services and how many ther
 Programs of the ADSP have no file system. They read their files from the main processor, over the channel `fastrpcglink-apps-dsp`. Qualcomm calls this FastRPC. The program for the [sensors](sensor.md) does not offer any sensor before it has read its settings.
 
 - `Rpc.c` calls a method of a program. A short message names the program, the method and a piece of memory, and what goes in and out lies there. Two calls can wait at the same time.
-- `Files.c` offers a list of files of the owner. The ADSP cannot ask by itself: it sends a request as the answer to a call that we keep open, and the next call brings it the answer.
+- `Files.c` offers a list of files of the owner, and one folder that can be changed. The ADSP cannot ask by itself: it sends a request as the answer to a call that we keep open, and the next call brings it the answer.
 
 ```text
 we                                        program of the ADSP
@@ -95,18 +95,20 @@ number of the file, and a new open call ->
                                        <- read from it ...
 ```
 
-- **Files can only be read, and only those of the list can be reached.** Names are compared as they are. There are no folders and no `..`, and an open file is one of eight numbers. A request to write, rename or delete gets the error for a read-only file system.
+- **Only the list and the folder can be reached.** Names are compared as they are, without `..`, and an open file is one of eight numbers. The files of the list can only be read. A request to change anything outside the folder gets the error for a read-only file system.
+- **What is written stays in memory.** `Folder.c` keeps the files of the folder in blocks of 508 bytes that the owner supplies. The owner adds copies before the start, for example of the calibration. The kit has no way to bring a change back to where the copies came from. Without a folder nothing can be written.
+- **A file changes at once or not at all.** The program writes another file first and then gives it the name of the old one. If there is no room for the new one, the old one stays as it was. A file that is open can be neither renamed nor removed, and the program hears that it is busy.
 - **A request is copied before it is used**, because the ADSP can change its own memory at any time. Every length in it is checked. A broken request gets an error, and the next one works.
 - **Errors do not end it.** If the ADSP refuses a step, the kit tries it again a second later. A call without an answer is never repeated, since the ADSP may still use its memory.
-- **After a crash** open both again with `art_files_open`, once the ADSP cannot use the memory any more. A late answer fits no later call.
+- **After a crash** open both again with `art_files_open`, once the ADSP cannot use the memory any more. A late answer fits no later call. The folder keeps what was written.
 - `requests`, `opened`, `missing`, `refused` and `last` tell for a log what the ADSP has asked for.
 
 The owner supplies two pieces of memory of whole pages that the ADSP can reach. Their addresses have the number of the stream at the IOMMU in the upper half, at bit 56 on this generation. The size of the second one limits how much can be read at once. Give the channel buffers of `ART_RPC_RECEIVE` bytes.
 
 The messages, the memory and the place of the stream number come from `drivers/misc/fastrpc.c` and `include/uapi/misc/fastrpc.h` of Linux (6.12, and the current one for this generation) and from Qualcomm's public kernel 4.19. The order of the calls, the form of the requests and the methods for files come from Qualcomm's public library [fastrpc](https://github.com/qualcomm/fastrpc) 1.0.10. [HexagonRPC](https://github.com/linux-msm/hexagonrpc) 0.5.0, which serves files to the sensors of other phones, was compared. Only facts were used, and no code.
 
-Chosen here: eight open files, 1024 bytes for a request, the retry after a second and the dates, which are all zero.
+Chosen here: eight open files, 4352 bytes for a request, so that a page can be written at once, the retry after a second, names of up to 127 bytes in the folder and no dates there. The owner can give the files of the list a date.
 
-Not covered: several programs on the channel at the same time, the restart of a single program of the ADSP, the notice that a program has ended, writing, folders, the environment, and calls that hand over memory of other programs. A newer form of the calls for requests exists (`adsp_listener1`). Qualcomm's library falls back to the one that is used here.
+Not covered: several programs on the channel at the same time, the restart of a single program of the ADSP, the notice that a program has ended, lists of the files in a folder, the environment, and calls that hand over memory of other programs. A newer form of the calls for requests exists (`adsp_listener1`). Qualcomm's library falls back to the one that is used here.
 
 Only a simulated ADSP was used. The program for sensors in the firmware of the Xiaomi 18 Pro Max has both forms. It asks for the size of a file, opens it by its whole path, reads up to 4096 bytes at a time and closes it. That was read from the official package OS4.0.37.0.XEOCNXM and is described in the [device repository](https://github.com/JohnsonGee/UniXNU-madrid/blob/main/docs/sensor-hardware.md) (Chinese).

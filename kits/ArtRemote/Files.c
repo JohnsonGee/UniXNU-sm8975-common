@@ -11,14 +11,14 @@ enum { US = 0, FILES = 1 };               // our own parts: the list of them, an
 enum { OPEN_PART = 0, CLOSE_PART = 1 };
 enum {
     OPEN = 0, FLUSH = 2, CLOSE = 3, READ = 4, WRITE = 5, TELL = 8, SEEK = 9, LENGTH = 10, REWIND = 11, AT_END = 12,
-    ERROR = 13, CLEAR = 14, GETENV = 16, OPEN_IN = 19, LINE = 20, EXISTS = 22, REMOVE = 24, OPEN_FOLDER = 26,
+    ERROR = 13, CLEAR = 14, GETENV = 16, OPEN_IN = 19, LINE = 20, EXISTS = 22, SYNC = 23, REMOVE = 24, OPEN_FOLDER = 26,
     MAKE_FOLDER = 29, REMOVE_FOLDER = 30,
     MORE = 31,                            // the first number says which method it is
     DESCRIBE = 31, SHORTEN = 32, RENAME = 33
 };
 // Errors as numbers of Linux, and of the remote calls
 enum {
-    NONE = 0, NO_FILE = 2, BAD_NUMBER = 9, NO_MEMORY = 12, BAD_VALUE = 22, TOO_MANY = 24, READ_ONLY = 30,
+    NONE = 0, NO_FILE = 2, BAD_NUMBER = 9, NO_MEMORY = 12, BUSY = 16, BAD_VALUE = 22, TOO_MANY = 24, READ_ONLY = 30,
     BAD_REQUEST = 14, UNKNOWN = 20
 };
 enum { RETRY_MS = 1000, INPUTS = 5, OUTPUTS = 2, ANY = UINT8_MAX };
@@ -49,7 +49,8 @@ static bool same(const char *a, const char *b)
 }
 
 bool art_files_open(struct ArtFiles *f, struct ArtGlink *link, uint32_t channel, enum ArtRpcProgram program,
-                    const struct ArtRpcMemory memory[ART_RPC_CALLS], const struct ArtFile *list, uint32_t count)
+                    const struct ArtRpcMemory memory[ART_RPC_CALLS], const struct ArtFile *list, uint32_t count,
+                    struct ArtFolder *folder)
 {
     if (!f || !memory || (count && !list) || memory[CONTROL].bytes < ART_FILES_CONTROL ||
         memory[LISTENER].bytes <= ART_FILES_LISTEN) return false;
@@ -62,7 +63,8 @@ bool art_files_open(struct ArtFiles *f, struct ArtGlink *link, uint32_t channel,
     f->last[0] = 0;
     f->list = list;
     f->count = count;
-    for (uint32_t i = 0; i < ART_FILES_OPEN; ++i) f->open[i].file = 0;
+    f->folder = folder && folder->files ? folder : 0;
+    for (uint32_t i = 0; i < ART_FILES_OPEN; ++i) { f->open[i].file = 0; f->open[i].entry = 0; }
     for (uint32_t i = 0; i < ART_RPC_CALLS; ++i) { f->calls[i].state = IDLE; f->calls[i].again = 0; }
     f->context = 0;
     f->result = -1;
@@ -91,55 +93,131 @@ static const struct ArtFile *find(const struct ArtFiles *f, const char *name)
     return 0;
 }
 
+static bool used(const struct ArtFiles *f, uint32_t i) { return f->open[i].file || f->open[i].entry; }
+
+// Find a file of the folder by its whole name. Every other place can only be read.
+static int32_t inside(const struct ArtFiles *f, const char *path, uint32_t *entry)
+{
+    const char *const name = art_folder_below(f->folder, path);
+    return name ? art_folder_find(f->folder, name, entry) : READ_ONLY;
+}
+
 static int32_t open_file(struct ArtFiles *f, const char *name, const char *mode, uint32_t *number)
 {
-    bool writes = *mode != 'r';
-    for (; *mode; ++mode) writes |= *mode == '+';
-    if (writes) { ++f->refused; return READ_ONLY; }
+    const char kind = *mode;
+    bool both = false;
+    for (; *mode; ++mode) both |= *mode == '+';
     const struct ArtFile *const file = find(f, name);
-    if (!file) return miss(f, name);
-    for (uint32_t i = 0; i < ART_FILES_OPEN; ++i) {
-        if (f->open[i].file) continue;
-        f->open[i].file = file;
-        f->open[i].at = 0;
-        f->open[i].end = false;
-        ++f->opened;
-        *number = i + 1;
-        return NONE;
+    const char *const below = file ? 0 : art_folder_below(f->folder, name);
+    const bool changes = kind != 'r' || both;
+    uint32_t i = 0, entry = 0;
+    if (changes && !below) { ++f->refused; return READ_ONLY; }
+    if (kind != 'r' && kind != 'w' && kind != 'a') { ++f->refused; return BAD_VALUE; }
+    while (i < ART_FILES_OPEN && used(f, i)) ++i;
+    if (!file && (!below || (kind == 'r' && art_folder_find(f->folder, below, &entry)))) return miss(f, name);
+    if (i == ART_FILES_OPEN) { ++f->refused; return TOO_MANY; }
+    if (kind != 'r') {
+        const int32_t error = art_folder_make(f->folder, below, &entry);
+        if (error) { ++f->refused; return error; }
+        if (kind == 'w') (void)art_folder_resize(f->folder, entry, 0);
+        ++f->folder->changes;
     }
-    ++f->refused;
-    return TOO_MANY;
+    f->open[i].file = file;
+    f->open[i].entry = file ? 0 : entry + 1;
+    f->open[i].at = 0;
+    f->open[i].end = false;
+    f->open[i].reads = kind == 'r' || both;
+    f->open[i].writes = changes;
+    f->open[i].appends = kind == 'a';
+    ++f->opened;
+    *number = i + 1;
+    return NONE;
+}
+
+static uint32_t length(const struct ArtFiles *f, uint32_t i)
+{
+    return f->open[i].file ? f->open[i].file->bytes : f->folder->files[f->open[i].entry - 1].bytes;
 }
 
 // Up to the end of the file, or also of a line, which stays in the text
 static uint32_t read_file(struct ArtFiles *f, uint32_t i, uint8_t *to, uint32_t room, bool line)
 {
-    const uint8_t *const from = f->open[i].file->data;
+    const struct ArtFile *const file = f->open[i].file;
+    const uint32_t at = f->open[i].at;
     uint32_t n = 0;
-    while (n < room && f->open[i].at < f->open[i].file->bytes) {
-        to[n++] = from[f->open[i].at++];
-        if (line && to[n - 1] == '\n') break;
+    if (!file) n = art_folder_read(f->folder, f->open[i].entry - 1, at, to, room);
+    else for (; n < room && at + n < file->bytes; ++n) to[n] = ((const uint8_t *)file->data)[at + n];
+    for (uint32_t k = 0; line && k < n; ++k) {
+        if (to[k] != '\n') continue;
+        // The rest of the place for the line stays clear.
+        for (uint32_t rest = k + 1; rest < n; ++rest) to[rest] = 0;
+        n = k + 1;
     }
+    f->open[i].at += n;
     return n;
+}
+
+static int32_t write_file(struct ArtFiles *f, uint32_t i, const uint8_t *from, uint32_t bytes)
+{
+    if (f->open[i].appends) f->open[i].at = length(f, i);
+    const int32_t error = art_folder_write(f->folder, f->open[i].entry - 1, f->open[i].at, from, bytes);
+    if (error) return error;
+    f->open[i].at += bytes;
+    ++f->folder->changes;
+    return NONE;
 }
 
 static int32_t seek(struct ArtFiles *f, uint32_t i, int32_t offset, uint32_t from)
 {
     if (from > 2) return BAD_VALUE;
-    const int64_t at = (int64_t)offset + (from == 1 ? f->open[i].at : from == 2 ? f->open[i].file->bytes : 0);
+    const int64_t at = (int64_t)offset + (from == 1 ? f->open[i].at : from == 2 ? length(f, i) : 0);
     if (at < 0 || at > INT32_MAX) return BAD_VALUE;
     f->open[i].at = (uint32_t)at;
     f->open[i].end = false;
     return NONE;
 }
 
-// A regular file that everybody may read. It has no dates.
-static void describe(const struct ArtFiles *f, const struct ArtFile *file, uint8_t *to)
+// A regular file. Those of the list may only be read. Those of the folder have no date.
+static int32_t describe(struct ArtFiles *f, const char *name, uint8_t *to)
 {
-    put(to, 4, (uint32_t)(file - f->list) + 1);
-    put(to, 6, 0x8124);
+    const struct ArtFile *const file = find(f, name);
+    uint32_t entry;
+    if (!file && inside(f, name, &entry)) return miss(f, name);
+    put(to, 4, file ? (uint32_t)(file - f->list) + 1 : f->count + entry + 1);
+    put(to, 6, file ? 0x8124 : 0x81a4);
     put(to, 7, 1);
-    put(to, 10, file->bytes);
+    put(to, 10, file ? file->bytes : f->folder->files[entry].bytes);
+    for (uint32_t i = 12; i <= 20; i += 4) put(to, i, file ? file->date : 0);
+    return NONE;
+}
+
+// An open file keeps its name. The ADSP tries again when it hears that something is busy.
+static bool busy(const struct ArtFiles *f, uint32_t entry)
+{
+    for (uint32_t i = 0; i < ART_FILES_OPEN; ++i) if (f->open[i].entry == entry + 1) return true;
+    return false;
+}
+
+static int32_t remove_file(struct ArtFiles *f, const char *name)
+{
+    uint32_t entry;
+    const int32_t error = find(f, name) ? READ_ONLY : inside(f, name, &entry);
+    if (error) return error;
+    if (busy(f, entry)) return BUSY;
+    art_folder_remove(f->folder, entry);
+    ++f->folder->changes;
+    return NONE;
+}
+
+static int32_t rename_file(struct ArtFiles *f, const char *from, const char *to)
+{
+    const char *const name = art_folder_below(f->folder, to);
+    uint32_t entry, other;
+    const int32_t error = find(f, from) || find(f, to) || !name ? READ_ONLY : inside(f, from, &entry);
+    if (error) return error;
+    if (busy(f, entry) || (!art_folder_find(f->folder, name, &other) && busy(f, other))) return BUSY;
+    ++f->folder->changes;
+    return art_folder_rename(f->folder, entry, name);
 }
 
 // Requests
@@ -152,7 +230,9 @@ static const struct rule { uint8_t method, in, in_bytes, out, out_bytes, texts; 
     {LENGTH, 1, 4, 1, 8, 0, true}, {REWIND, 1, 4, 0, 0, 0, true}, {AT_END, 1, 4, 1, 4, 0, true},
     {ERROR, 1, 4, 1, 4, 0, true}, {CLEAR, 1, 4, 0, 0, 0, true}, {OPEN_IN, 5, 16, 1, 4, 4, false},
     {LINE, 1, 8, 2, 4, 0, true}, {EXISTS, 2, 4, 1, 1, 1, false}, {OPEN_FOLDER, 2, 4, 1, 8, 1, false},
-    {DESCRIBE, 2, 8, 1, 96, 1, false}};
+    {DESCRIBE, 2, 8, 1, 96, 1, false}, {WRITE, 2, 8, 1, 8, 0, true}, {SYNC, 1, 4, 0, 0, 0, true},
+    {REMOVE, 2, 4, 0, 0, 1, false}, {MAKE_FOLDER, 2, 8, 0, 0, 1, false}, {SHORTEN, 1, 12, 0, 0, 0, false},
+    {RENAME, 3, 12, 0, 0, 2, false}};
 static const struct rule part_rules[] = {{OPEN_PART, 2, 8, 2, 8, 1, false}, {CLOSE_PART, 1, 8, 2, 4, 0, false}};
 
 static bool follows(const struct request *q, const struct rule *rule)
@@ -181,25 +261,27 @@ static int32_t serve_part(struct ArtFiles *f, struct request *q)
 static int32_t serve_file(struct ArtFiles *f, struct request *q)
 {
     const struct rule *rule = 0;
-    for (uint32_t i = 0; i < sizeof(rules) / sizeof(*rules); ++i) if (rules[i].method == q->method) rule = &rules[i];
-    if (!rule) {
+    const uint32_t m = q->method;
+    const bool changes = m == REMOVE || m == MAKE_FOLDER || m == REMOVE_FOLDER || m == SHORTEN || m == RENAME;
+    for (uint32_t i = 0; i < sizeof(rules) / sizeof(*rules); ++i) if (rules[i].method == m) rule = &rules[i];
+    if (!rule || (changes && !f->folder)) {
         // There is no environment, which is not worth a count.
-        if (q->method == GETENV) return -1;
+        if (m == GETENV) return -1;
         ++f->refused;
-        const uint32_t m = q->method;
-        return m == REMOVE || m == MAKE_FOLDER || m == REMOVE_FOLDER || m == SHORTEN || m == RENAME ? READ_ONLY :
-               m == WRITE ? BAD_NUMBER : UNKNOWN;
+        return changes ? READ_ONLY : UNKNOWN;
     }
     if (!follows(q, rule)) { ++f->refused; return BAD_REQUEST; }
     const uint8_t *const in = q->from[0];
     const char *const text = rule->texts ? (const char *)q->from[1] : 0;
     uint8_t *const out = q->to[0];
-    const uint32_t i = rule->file ? get(in, 0) - 1 : 0;
-    if (rule->file && (i >= ART_FILES_OPEN || !f->open[i].file)) { ++f->refused; return BAD_NUMBER; }
+    const uint32_t i = rule->file ? get(in, 0) - 1 : m == SHORTEN ? get(in, 1) - 1 : 0;
+    if ((rule->file || m == SHORTEN) &&
+        (i >= ART_FILES_OPEN || !used(f, i) || ((m == WRITE || m == SHORTEN) && !f->open[i].writes) ||
+         ((m == READ || m == LINE) && !f->open[i].reads))) { ++f->refused; return BAD_NUMBER; }
     uint32_t number = 0;
     int32_t result = NONE;
-    const struct ArtFile *file;
-    switch (q->method) {
+    uint32_t entry;
+    switch (m) {
     case OPEN:
         result = open_file(f, text, (const char *)q->from[2], &number);
         put(out, 0, number);
@@ -209,7 +291,10 @@ static int32_t serve_file(struct ArtFiles *f, struct request *q)
         result = open_file(f, (const char *)q->from[3], (const char *)q->from[4], &number);
         put(out, 0, number);
         return result;
-    case CLOSE: f->open[i].file = 0; return NONE;
+    case CLOSE:
+        f->open[i].file = 0;
+        f->open[i].entry = 0;
+        return NONE;
     case READ:
         number = get(in, 1) < q->room[1] ? get(in, 1) : q->room[1];
         put(out, 0, read_file(f, i, q->to[1], number, false));
@@ -224,20 +309,32 @@ static int32_t serve_file(struct ArtFiles *f, struct request *q)
     case SEEK: return seek(f, i, (int32_t)get(in, 1), get(in, 2));
     case REWIND: return seek(f, i, 0, 0);
     case CLEAR: f->open[i].end = false; return NONE;
-    case LENGTH: put(out, 0, f->open[i].file->bytes); return NONE;
+    case LENGTH: put(out, 0, length(f, i)); return NONE;
     case AT_END: put(out, 0, f->open[i].end); return NONE;
     case EXISTS:
-        *out = find(f, text) != 0;
+        *out = find(f, text) || !inside(f, text, &entry);
         if (!*out) (void)miss(f, text);
         return NONE;
     case OPEN_FOLDER: return miss(f, text);
     case DESCRIBE:
-        file = find(f, text);
-        if (!file) return miss(f, text);
-        describe(f, file, out);
-        return NONE;
-    default: return NONE;  // nothing to flush, and no errors
+        return describe(f, text, out);
+    case WRITE:
+        number = get(in, 1);
+        result = number > q->bytes[1] ? BAD_VALUE : write_file(f, i, q->from[1], number);
+        put(out, 0, result ? 0 : number);
+        break;
+    case SHORTEN:
+        number = get(in, 2);
+        result = number > INT32_MAX ? BAD_VALUE : art_folder_resize(f->folder, f->open[i].entry - 1, number);
+        f->folder->changes += !result;
+        break;
+    case REMOVE: result = remove_file(f, text); break;
+    case RENAME: result = rename_file(f, text, (const char *)q->from[2]); break;
+    case MAKE_FOLDER: result = art_folder_below(f->folder, text) ? NONE : READ_ONLY; break;
+    default: break;  // nothing to flush, and no errors
     }
+    if (result && result != NO_FILE) ++f->refused;
+    return result;
 }
 
 // A request has for each part that goes in its length and, at a multiple of eight, its data. Then

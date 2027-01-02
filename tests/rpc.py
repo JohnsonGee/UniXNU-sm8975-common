@@ -288,6 +288,34 @@ def fread(part, number, size):
     return 0, parts[1][:count], end
 
 
+def fwrite(part, number, data, size=None):
+    """Returns the error and how much was written."""
+    result, parts = yield Request(part, FWRITE, [words(number, len(data) if size is None else size), data], [8])
+    return result, struct.unpack("<II", parts[0])[0] if parts else None
+
+
+def frename(part, old, new):
+    sizes = len(old) + 1, len(new) + 1
+    return (yield Request(part, FRENAME, [words(*sizes), text(old), text(new)]))[0]
+
+
+def fremove(part, name):
+    return (yield Request(part, FREMOVE, [words(len(name) + 1), text(name)]))[0]
+
+
+def save(part, folder, name, data, size=0x1000):
+    """Replace a file as the program for sensors does: write another one first and then give it the name."""
+    result, number = yield from fopen_in(part, folder + "fstempfile", "w")
+    for at in range(0, len(data), size):
+        if result:
+            break
+        result, count = yield from fwrite(part, number, data[at:at + size])
+        need(result or count == len(data[at:at + size]), f"writing {name}")
+    if number:
+        need((yield from simple(part, FCLOSE, number)) == 0, f"closing {name}")
+    return result or (yield from frename(part, folder + "fstempfile", folder + name))
+
+
 def simple(part, method, *values, out=""):
     """Numbers go in, and one may come out."""
     size = struct.calcsize("<" + out)
