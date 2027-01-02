@@ -9,6 +9,7 @@
 #include "ArtCore/Io.h"
 
 static int cookie;
+static bool locked;   // the lock of a line is held, so nobody may wait
 
 static uint32_t number(void)
 {
@@ -33,7 +34,7 @@ static void write32(void *context, uint32_t offset, uint32_t value)
 
 static void pause_once(void *context)
 {
-    if (context != &cookie) abort();
+    if (context != &cookie || locked) abort();
     puts("p");
 }
 

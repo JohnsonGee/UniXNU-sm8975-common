@@ -59,5 +59,7 @@ class Bridge(unittest.TestCase):
                 self.kit.stdin.flush()
             elif words[0] == b"w":
                 self.device.write(*numbers)
-            else:
+            elif words[0] == b"p":
                 self.device.tick()
+            else:
+                self.notice(words[0], *numbers)
