@@ -16,7 +16,7 @@ Snapdragon 8 Elite Extreme Gen 6（SM8975，代号 Art）的裸机驱动库，�
 | [`kits/ArtCore`](docs/kits/core.md) | 引脚、安全世界调用、签名固件解析 | 其他目录的基础 |
 | [`kits/ArtPower`](docs/kits/power.md) | 供电和带宽投票、时钟、电源域、复位、电源管理芯片的引脚和温度 | 85 个时钟、17 个电源域、29 条带宽路径 |
 | [`kits/ArtLinks`](docs/kits/links.md) | I²C、UFS 存储、USB、PCIe | 含各自的 PHY 启动 |
-| [`kits/ArtRemote`](docs/kits/remote.md) | 共享内存、处理器间中断、GLINK 通道、QRTR 消息和服务发现、ADSP 启停 | 音频、传感器和基带都要用到 |
+| [`kits/ArtRemote`](docs/kits/remote.md) | 共享内存、处理器间中断、GLINK 通道、QRTR 消息和服务发现、ADSP 启停、给 ADSP 读的文件 | 音频、传感器和基带都要用到 |
 | [`kits/ArtAudio`](docs/kits/audio.md) | 经 ADSP 播放和录音（AudioReach），转换采样率和声道 | 不含音量、校准和扬声器保护 |
 | [`kits/ArtSensor`](docs/kits/sensor.md) | 经 ADSP 查找传感器、开关和读数 | 加速度、陀螺仪、光线、接近等 |
 | [`kits/ArtGpu`](docs/kits/gpu.md) | Adreno 850 v2 的电源处理器、初始化和命令提交 | 不含 Metal 前端 |

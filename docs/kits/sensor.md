@@ -75,7 +75,7 @@ anyway.
 
 **The ADSP needs files.** On other phones with this service the ADSP reads the settings of its sensors through a second service
 (FastRPC), which a program of the main processor offers. Without it the list of sensors stays empty. The software of the
-Xiaomi 18 Pro Max does the same, over the channel `fastrpcglink-apps-dsp`. This is not written yet. The device repository lists
-[which files it reads](https://github.com/JohnsonGee/UniXNU-madrid/blob/main/docs/sensor-hardware.md) (Chinese).
+Xiaomi 18 Pro Max does the same, over the channel `fastrpcglink-apps-dsp`. [Files.c](remote.md#calls-and-files) offers such
+files, and the owner brings them. The device repository lists [which files it reads](https://github.com/JohnsonGee/UniXNU-madrid/blob/main/docs/sensor-hardware.md) (Chinese).
 
 Only a simulated ADSP was used. Only known on a running device: which sensors there are and which one is the default.

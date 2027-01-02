@@ -13,6 +13,8 @@ The other processors of the SoC. It is built on ArtCore.
 | `Message.c` | whole messages on a channel |
 | `Qrtr.c` | messages between programs and the list of services |
 | `Qmi.c` | header and fields of a message to a service |
+| `Rpc.c` | calls into programs of the ADSP |
+| `Files.c` | files for a program of the ADSP |
 | `Adsp.c` | start and stop of the ADSP |
 
 ## Shared memory and signals
@@ -74,3 +76,37 @@ The packets, their types, the node number 1 for this processor and the limits of
 Only known on a running device: the node numbers, the services and how many there are, the buffers that the firmware lends, and whether it ever mixes the parts of two messages. What the services want to hear is not covered here.
 
 `Qmi.c` reads and writes the envelope that most services use for their messages (QMI): a header of seven bytes, then fields with a number, a length and data. A message in which any length is wrong is refused. The layout comes from `drivers/soc/qcom/qmi_encdec.c` and `include/linux/soc/qcom/qmi.h` of Linux. The kits for the [sensors](sensor.md) use it.
+
+## Calls and files
+
+Programs of the ADSP have no file system. They read their files from the main processor, over the channel `fastrpcglink-apps-dsp`. Qualcomm calls this FastRPC. The program for the [sensors](sensor.md) does not offer any sensor before it has read its settings.
+
+- `Rpc.c` calls a method of a program. A short message names the program, the method and a piece of memory, and what goes in and out lies there. Two calls can wait at the same time.
+- `Files.c` offers a list of files of the owner. The ADSP cannot ask by itself: it sends a request as the answer to a call that we keep open, and the next call brings it the answer.
+
+```text
+we                                        program of the ADSP
+attach with our number                 ->
+take requests                          ->
+keep a call open for a request         ->
+we are here                            -> begins to read its files
+                                       <- open this name
+number of the file, and a new open call ->
+                                       <- read from it ...
+```
+
+- **Files can only be read, and only those of the list can be reached.** Names are compared as they are. There are no folders and no `..`, and an open file is one of eight numbers. A request to write, rename or delete gets the error for a read-only file system.
+- **A request is copied before it is used**, because the ADSP can change its own memory at any time. Every length in it is checked. A broken request gets an error, and the next one works.
+- **Errors do not end it.** If the ADSP refuses a step, the kit tries it again a second later. A call without an answer is never repeated, since the ADSP may still use its memory.
+- **After a crash** open both again with `art_files_open`, once the ADSP cannot use the memory any more. A late answer fits no later call.
+- `opened`, `missing`, `refused` and `last` tell for a log what the ADSP has asked for.
+
+The owner supplies two pieces of memory of whole pages that the ADSP can reach. Their addresses have the number of the stream at the IOMMU in the upper half, at bit 56 on this generation. The size of the second one limits how much can be read at once. Give the channel buffers of `ART_RPC_RECEIVE` bytes.
+
+The messages, the memory and the place of the stream number come from `drivers/misc/fastrpc.c` and `include/uapi/misc/fastrpc.h` of Linux (6.12, and the current one for this generation) and from Qualcomm's public kernel 4.19. The order of the calls, the form of the requests and the methods for files come from Qualcomm's public library [fastrpc](https://github.com/qualcomm/fastrpc) 1.0.10. [HexagonRPC](https://github.com/linux-msm/hexagonrpc) 0.5.0, which serves files to the sensors of other phones, was compared. Only facts were used, and no code.
+
+Chosen here: eight open files, 1024 bytes for a request, the retry after a second and the dates, which are all zero.
+
+Not covered: several programs on the channel at the same time, the restart of a single program of the ADSP, the notice that a program has ended, writing, folders, the environment, and calls that hand over memory of other programs. A newer form of the calls for requests exists (`adsp_listener1`). The library falls back to the one that is used here, so the firmware has to have at least one of them.
+
+Only a simulated ADSP was used. Only known on a running device: whether the firmware still has the older form, which names it asks for, how much it reads at once, and what else it asks for.
