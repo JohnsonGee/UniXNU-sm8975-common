@@ -219,6 +219,8 @@ static void adsp_arguments(void)
     for (unsigned i = 0; i < 2; ++i) {
         struct ArtAdsp *const a = i ? &adsp : 0;
         require(!art_adsp_start(a, parts) && !art_adsp_stop(a) && art_adsp_poll(a) == ART_ADSP_OFF);
+        art_adsp_watchdog(a);
+        require(!i || a->state != ART_ADSP_CRASHED);
         text[0] = 'a';
         require(!art_adsp_reason(a, text, sizeof(text)) && !text[0]);
         text[0] = 'a';
@@ -335,6 +337,9 @@ int main(void)
             count = 2;
         } else if (op == 'P') {
             results[0] = art_adsp_poll(&adsp);
+        } else if (op == 'W') {
+            art_adsp_watchdog(&adsp);
+            results[0] = adsp.state;
         } else if (op == 'X') {
             results[0] = art_adsp_stop(&adsp);
             results[1] = adsp.state;

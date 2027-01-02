@@ -22,16 +22,32 @@ static bool power(struct ArtAdsp *a, bool on)
     return a->powered == on;
 }
 
-enum ArtAdspState art_adsp_poll(struct ArtAdsp *a)
+static enum ArtAdspState look(struct ArtAdsp *a)
 {
-    if (!a || !a->scm) return ART_ADSP_OFF;
     const uint32_t rising = art_smp2p_poll(&a->link);
     if (a->state == ART_ADSP_OFF) return a->state;
-    if (rising & ART_HANDOVER) (void)power(a, false);
     if (rising & ART_STOPPED) a->stopped = true;
     if (rising & ART_FATAL) a->state = ART_ADSP_CRASHED;
     else if (rising & ART_READY && a->state == ART_ADSP_STARTING) a->state = ART_ADSP_RUNNING;
+    // The votes of a crashed one are needed until its memory is back.
+    if (rising & ART_HANDOVER && a->state != ART_ADSP_CRASHED) {
+        a->handed = true;
+        (void)power(a, false);
+    }
     return a->state;
+}
+
+enum ArtAdspState art_adsp_poll(struct ArtAdsp *a)
+{
+    if (!a || !a->scm) return ART_ADSP_OFF;
+    const bool again = a->handed;
+    if (look(a) == ART_ADSP_RUNNING && again) (void)power(a, false);
+    return a->state;
+}
+
+void art_adsp_watchdog(struct ArtAdsp *a)
+{
+    if (a && a->scm && a->state == ART_ADSP_RUNNING) a->state = ART_ADSP_CRASHED;
 }
 
 static bool load(struct ArtAdsp *a, uint32_t index, const struct ArtAdspPart *part)
@@ -51,6 +67,7 @@ static bool load(struct ArtAdsp *a, uint32_t index, const struct ArtAdspPart *pa
 static bool release(struct ArtAdsp *a)
 {
     a->state = ART_ADSP_CRASHED;
+    a->handed = false;
     if (a->held && !power(a, true)) return false;
     for (uint32_t i = ART_ADSP_PARTS; i-- && !(a->held >> (i + 1));)
         if (a->held >> i & 1 && art_pas_shutdown(a->scm, processors[i])) a->held &= ~(1u << i);
@@ -67,11 +84,11 @@ bool art_adsp_start(struct ArtAdsp *a, const struct ArtAdspPart parts[ART_ADSP_P
     for (uint32_t i = 0; i < ART_ADSP_PARTS; ++i)
         if (!parts[i].image || !parts[i].image->file || !art_pas_supported(a->scm, processors[i])) return false;
     // Bits of an earlier run say nothing about this one.
-    (void)art_adsp_poll(a);
+    (void)look(a);
     a->state = ART_ADSP_STARTING;
     bool done = announce(a, true) && power(a, true) && load(a, ART_ADSP_DTB, &parts[ART_ADSP_DTB]) &&
                 load(a, ART_ADSP_CODE, &parts[ART_ADSP_CODE]);
-    for (uint32_t i = 0; done && art_adsp_poll(a) == ART_ADSP_STARTING; ++i) {
+    for (uint32_t i = 0; done && look(a) == ART_ADSP_STARTING; ++i) {
         if (i == WAIT_MS) break;
         a->scm->monitor.pause(a->scm->monitor.context);
     }
@@ -84,7 +101,7 @@ static void ask(struct ArtAdsp *a)
 {
     a->stopped = false;
     (void)art_smp2p_set(&a->link, ART_OUR_KERNEL, ART_STOP, ART_STOP);
-    for (uint32_t i = 0; art_adsp_poll(a) == ART_ADSP_RUNNING && !a->stopped && i < WAIT_MS; ++i)
+    for (uint32_t i = 0; look(a) == ART_ADSP_RUNNING && !a->stopped && i < WAIT_MS; ++i)
         a->scm->monitor.pause(a->scm->monitor.context);
     (void)art_smp2p_set(&a->link, ART_OUR_KERNEL, ART_STOP, 0);
 }
@@ -127,7 +144,7 @@ bool art_adsp_open(struct ArtAdsp *a, struct ArtScm *scm, const struct ArtAoss *
     a->owner.load = owner->load;
     a->state = ART_ADSP_OFF;
     a->held = 0;
-    a->announced = a->powered = a->stopped = false;
+    a->announced = a->powered = a->handed = a->stopped = false;
     a->scm = scm;
     return true;
 }

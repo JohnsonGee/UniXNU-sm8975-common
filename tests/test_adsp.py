@@ -73,6 +73,7 @@ class World(Secure):
         self.powered = False
         self.votes = []
         self.refuse_power = set()
+        self.asked = []          # every vote, also those that fail
         self.refuse_load = None
         self.story = []
         device.channel.accept = lambda text: self.story.append(text)
@@ -150,6 +151,7 @@ class Kernel:
                 raise Violation("vote without a change")
             if not on and world.steps[CODE] != "off" and world.firmware.levels & HANDOVER == 0:
                 raise Violation("votes are still needed")
+            world.asked.append(on)
             if on in world.refuse_power:
                 return 0
             world.powered = on
@@ -250,6 +252,47 @@ class AdspTest(RemoteBridge):
         self.assertEqual(self.call("G", 0), [1, RUNNING])
         self.assertEqual((self.call("X"), self.world.story.count("power")), ([1, OFF], 1))
         self.check_off()
+
+    def test_failed_hand_back(self):
+        """Votes that could not be taken back are tried again, but not while the kit waits."""
+        self.attach()
+        world = self.world
+        world.refuse_power = {False}
+        self.assertEqual((self.call("G", 0), world.asked), ([1, RUNNING], [True, False]))
+        for tries in (1, 2):
+            self.assertEqual((self.call("P"), world.asked), ([RUNNING], [True, False] + [False]*tries))
+        world.refuse_power = set()
+        self.assertEqual((self.call("P"), world.powered), ([RUNNING], False))
+        self.assertEqual((self.call("P"), len(world.asked)), ([RUNNING], 5))
+        self.assertEqual(self.call("X"), [1, OFF])
+        self.check_off()
+        # The next start does not give them back early.
+        self.firmware.plan = [(2, 0), (3, READY)]
+        self.assertEqual((self.call("G", 0), self.call("P"), world.powered), ([1, RUNNING], [RUNNING], True))
+
+    def test_hand_over_after_a_crash(self):
+        """The votes are needed to stop a processor, whatever its bits say."""
+        self.attach()
+        self.firmware.plan = [(2, 0), (3, READY)]
+        self.assertEqual(self.call("G", 0), [1, RUNNING])
+        self.world.refused = {(SHUTDOWN, CODE)}
+        self.assertEqual(self.call("X"), [0, CRASHED])
+        self.firmware.raise_bits(HANDOVER)
+        self.assertEqual((self.call("P"), self.call("P"), self.world.powered), ([CRASHED], [CRASHED], True))
+        self.world.refused = set()
+        self.assertEqual(self.call("X"), [1, OFF])
+        self.check_off()
+
+    def test_watchdog(self):
+        """One that hangs is not asked to stop, which it could not hear."""
+        device = self.attach()
+        self.assertEqual(self.call("W"), [OFF])
+        for _ in range(2):
+            self.assertEqual(self.call("G", 0), [1, RUNNING])
+            self.firmware.stop_delay, device.time = None, 0
+            self.assertEqual((self.call("W"), self.call("P"), self.call("W")), ([CRASHED],)*3)
+            self.assertEqual((self.call("X"), self.firmware.requests, device.time), ([1, OFF], 0, 1))
+            self.check_off()
 
     def test_single_files(self):
         self.attach(build=mbn)

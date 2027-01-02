@@ -44,7 +44,7 @@ struct ArtAdsp {
     struct ArtAdspOwner owner;
     enum ArtAdspState state;
     uint32_t held;          // parts whose memory belongs to the secure world
-    bool announced, powered, stopped;
+    bool announced, powered, handed, stopped;
 };
 
 // Everything given here was opened before and stays open. The ADSP learns that
@@ -59,9 +59,13 @@ bool art_adsp_open(struct ArtAdsp *adsp, struct ArtScm *scm, const struct ArtAos
 bool art_adsp_start(struct ArtAdsp *adsp, const struct ArtAdspPart parts[ART_ADSP_PARTS]);
 
 // Call this whenever signal 2 of ART_CLIENT_ADSP arrives, or often. It takes
-// the votes back once the firmware has its own and notices a crash. A hanging
-// ADSP raises its watchdog interrupt instead, which this kit does not see.
+// the votes back once the firmware has its own, tries that again after a failure,
+// and notices a crash.
 enum ArtAdspState art_adsp_poll(struct ArtAdsp *adsp);
+
+// Pass on the watchdog interrupt, which a hanging ADSP raises. It counts as a
+// crash, so art_adsp_stop does not wait for an answer.
+void art_adsp_watchdog(struct ArtAdsp *adsp);
 
 // Ask a running ADSP to stop, then turn it off in any case. Nothing may use its
 // memory while this returns false. It can be called again then.

@@ -30,7 +30,8 @@ The layouts, item numbers and the order of all writes match the `smem`, `qcom_hw
 `kits/ArtRemote/Adsp.c` starts, watches and stops the processor for audio and sensors. The kernel supplies the firmware, the supply votes and the copy of each segment into reserved memory.
 
 - `art_adsp_start` announces the start to the always-on processor, takes the votes, loads and starts the device tree of the ADSP as PAS number 36 and then the code as number 1. It waits up to 5 seconds for the ready bit. After a failure it takes every step back.
-- `art_adsp_poll` takes the votes back once the firmware has its own, and notices a crash. `art_adsp_reason` reads the text that the firmware leaves then. The watchdog interrupt of a hanging ADSP is not covered.
+- `art_adsp_poll` takes the votes back once the firmware has its own, tries that again after a failure, and notices a crash. `art_adsp_reason` reads the text that the firmware leaves then.
+- A hanging ADSP shows nothing in shared memory but raises its watchdog interrupt. The kernel passes that on with `art_adsp_watchdog`, and it counts as a crash.
 - `art_adsp_stop` asks for a stop, waits up to 5 seconds and shuts both parts down. Its memory and votes stay as they are until the secure world has confirmed that. A lock that the ADSP still holds is opened.
 - The ADSP is told that the main processor is awake, as the `smp2p_sleepstate` module does.
 
