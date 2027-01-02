@@ -7,18 +7,18 @@
 #include "ArtCore/Line.h"
 
 static struct ArtLine lines[2];
-enum { STATE = 0x10c4ed };
+enum { LOCK_STATE = 0x10c4ed };
 
 static uint64_t take_lock(void *context)
 {
     require(!locked && (struct ArtLine *)context >= lines && (struct ArtLine *)context < lines + 2);
     locked = true;
-    return STATE;
+    return LOCK_STATE;
 }
 
 static void drop_lock(void *context, uint64_t state)
 {
-    require(locked && context && state == STATE);
+    require(locked && context && state == LOCK_STATE);
     locked = false;
 }
 

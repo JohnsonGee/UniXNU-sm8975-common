@@ -35,6 +35,10 @@ bool art_pipe_open(struct ArtPipe *pipe, const struct ArtSmem *smem, const struc
 // can arrive at any time.
 uint32_t art_pipe_readable(struct ArtPipe *pipe);
 
+// Nothing is left that either side has not read yet. Otherwise look again after a while,
+// because only new records are announced, not the room that reading makes.
+bool art_pipe_settled(struct ArtPipe *pipe);
+
 // Copy some of them, then drop the first ones in steps of 8 bytes.
 bool art_pipe_peek(struct ArtPipe *pipe, uint32_t at, void *to, uint32_t bytes);
 bool art_pipe_skip(struct ArtPipe *pipe, uint32_t bytes);

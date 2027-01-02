@@ -68,6 +68,11 @@ uint32_t art_pipe_readable(struct ArtPipe *p)
     return used(p, IN_TAIL, p->in_bytes);
 }
 
+bool art_pipe_settled(struct ArtPipe *p)
+{
+    return p && p->smem && !art_pipe_readable(p) && !used(p, OUT_TAIL, p->out_bytes);
+}
+
 bool art_pipe_peek(struct ArtPipe *p, uint32_t at, void *to, uint32_t bytes)
 {
     const uint32_t ready = art_pipe_readable(p);

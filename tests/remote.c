@@ -116,8 +116,8 @@ static void glink_arguments(void)
     }
     for (unsigned i = 0; i < 2; ++i) {
         struct ArtPipe *const p = i ? &pipe : 0;
-        require(!art_pipe_readable(p) && !art_pipe_writable(p) && !art_pipe_peek(p, 0, &bytes, 1));
-        require(!art_pipe_skip(p, 8) && !art_pipe_send(p, 0, 0, 0, 0));
+        require(!art_pipe_readable(p) && !art_pipe_writable(p) && !art_pipe_settled(p));
+        require(!art_pipe_peek(p, 0, &bytes, 1) && !art_pipe_skip(p, 8) && !art_pipe_send(p, 0, 0, 0, 0));
     }
     require(!art_glink_open(0, &closed, &io, 2, signal, false, &good, 1));
     for (unsigned i = 0; i < 9; ++i) {
@@ -387,6 +387,7 @@ int main(void)
         } else if (op == 'v') {
             results[0] = art_pipe_readable(pipe);
             results[1] = art_pipe_writable(pipe);
+            require(art_pipe_settled(pipe) == (pipe->smem && !results[0] && results[1] == pipe->out_bytes - 16));
             count = 2;
         } else if (op == 'd') {
             results[0] = art_pipe_skip(pipe, number());
