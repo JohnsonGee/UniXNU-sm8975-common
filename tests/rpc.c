@@ -174,8 +174,8 @@ int main(void)
             if (op == 'M') { puts(""); fflush(stdout); continue; }
             n = 0;
         } else if (op == 'j') {
-            printf("= %x %x %x %x %x %x", files.step, (uint32_t)files.error, files.opened, files.missing, files.refused,
-                   files.rpc.strays);
+            printf("= %x %x %x %x %x %x %x", files.step, (uint32_t)files.error, files.requests, files.opened, files.missing,
+                   files.refused, files.rpc.strays);
             for (const char *c = files.last; *c; ++c) printf(" %x", *c);
             puts("");
             fflush(stdout);

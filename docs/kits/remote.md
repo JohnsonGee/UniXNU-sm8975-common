@@ -99,7 +99,7 @@ number of the file, and a new open call ->
 - **A request is copied before it is used**, because the ADSP can change its own memory at any time. Every length in it is checked. A broken request gets an error, and the next one works.
 - **Errors do not end it.** If the ADSP refuses a step, the kit tries it again a second later. A call without an answer is never repeated, since the ADSP may still use its memory.
 - **After a crash** open both again with `art_files_open`, once the ADSP cannot use the memory any more. A late answer fits no later call.
-- `opened`, `missing`, `refused` and `last` tell for a log what the ADSP has asked for.
+- `requests`, `opened`, `missing`, `refused` and `last` tell for a log what the ADSP has asked for.
 
 The owner supplies two pieces of memory of whole pages that the ADSP can reach. Their addresses have the number of the stream at the IOMMU in the upper half, at bit 56 on this generation. The size of the second one limits how much can be read at once. Give the channel buffers of `ART_RPC_RECEIVE` bytes.
 

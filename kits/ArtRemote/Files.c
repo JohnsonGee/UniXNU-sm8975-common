@@ -58,7 +58,7 @@ bool art_files_open(struct ArtFiles *f, struct ArtGlink *link, uint32_t channel,
             list[i].bytes > INT32_MAX) return false;
     f->step = ART_FILES_ATTACH;
     f->error = 0;
-    f->opened = f->missing = f->refused = 0;
+    f->requests = f->opened = f->missing = f->refused = 0;
     f->last[0] = 0;
     f->list = list;
     f->count = count;
@@ -308,6 +308,7 @@ static void serve(struct ArtFiles *f)
     const uint8_t *const head = parts[2];
     const uint32_t target = get(head, 1), scalars = get(head, 2), length = get(head, 3);
     f->context = get(head, 0);
+    ++f->requests;
     // A copy, because the ADSP can still change its own and the answer needs the place
     for (uint32_t i = 0; i < ART_FILES_REQUEST / 4; ++i) f->request[i] = ((const uint32_t *)(const void *)parts[3])[i];
     const bool right = target <= FILES && parse(f, scalars, length, &q);

@@ -48,6 +48,7 @@ struct ArtFiles {
     // For a log
     enum ArtFilesStep step;       // what the ADSP has to confirm next
     int32_t error;                // the last one that it has answered with, tried again each second
+    uint32_t requests;            // that were answered, also those with an error
     uint32_t opened, missing;     // files that were found, and names that were not
     uint32_t refused;             // requests to write, or that we do not know
     char last[ART_FILES_NAME];    // the last missing name. A long one is cut at the end.

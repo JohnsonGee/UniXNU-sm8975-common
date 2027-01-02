@@ -83,7 +83,8 @@ class FilesTest(Bridge):
         self.fail("this does not come to an end")
 
     def state(self):
-        step, error, opened, missing, refused, strays, *last = self.call("j")
+        step, error, requests, opened, missing, refused, strays, *last = self.call("j")
+        self.assertEqual(requests, self.dsp.count - self.dsp.first - bool(self.dsp.request))
         return dict(step=step, error=error - (error >> 31 << 32), opened=opened, missing=missing, refused=refused,
                     strays=strays, last=bytes(last).decode())
 
@@ -239,7 +240,7 @@ class FilesTest(Bridge):
         files[FOLDER + names[7]] = b""
         listed = "\n".join(names + ["not_there.json"]).encode()
         settings = b"version=2\nlist=/odm/etc/sensors/config/json.lst\n"
-        dsp = self.attach({CONFIG: settings, FOLDER + "json.lst": listed, **files}, rpc.sensors())
+        dsp = self.attach({CONFIG: settings, FOLDER + "json.lst": listed, **files}, rpc.sensors)
         self.run_all()
         self.assertEqual(dsp.returned_to, {name: files[FOLDER + name] for name in names})
         state = self.state()

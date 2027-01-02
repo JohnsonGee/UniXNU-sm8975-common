@@ -103,7 +103,7 @@ class Call:
             at = page + place % PAGE
             need(not page % PAGE and not extent % PAGE and at % UNIT == 0, f"pages {page:#x}, {extent:#x}")
             need(at + size <= page + extent < at + size + PAGE, "pages do not fit the part")
-            need(before <= at and at + size <= self.address + self.bytes, "a part outside of the memory or over another")
+            need(before <= at and at + size <= self.address + self.bytes, "a part is outside or over another one")
             before = at + size
             self.parts.append((at, size))
 
@@ -120,7 +120,8 @@ class Call:
 
 
 class RpcService(Router):
-    """ram has read(address, bytes) and write(address, data) for the addresses of the ADSP."""
+    """ram has read(address, bytes) and write(address, data) for the addresses of the ADSP. program makes
+    what runs after each start."""
 
     def __init__(self, device, size, ram, program=None, kind=SENSORS):
         super().__init__(device, size)
@@ -135,7 +136,7 @@ class RpcService(Router):
         self.calls = []              # (target, method) of everything that arrived
         self.refuse = {}             # (target, method): answers that come first
         self.mute = set()
-        self.count = 0x700
+        self.count = self.first = 0x700
         self.long = 0                # the long form of an answer
         self.waiting, self.arrived = [], []
         self.fills = None            # what the ADSP leaves in the memory behind a request
@@ -207,7 +208,7 @@ class RpcService(Router):
             self.reported = True
             self.answer(call)
             if self.program:
-                self.run(self.program)
+                self.run(self.program())
         else:
             raise Violation(f"call {key}")
 
