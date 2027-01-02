@@ -7,6 +7,7 @@ Controllers that connect storage, peripherals and chips. It is built on ArtCore 
 | `I2c.c` | polled 400 kHz transfers |
 | `Ufs.c` | UFS host and PHY |
 | `Usb.c` | USB controller in the device role and its PHYs |
+| `UsbDevice.c` | control transfers, endpoints and events of that controller |
 | `Pcie.c` | PCIe root port 0 and its PHY |
 
 ## I2C
@@ -52,9 +53,27 @@ These points are only known on a running device:
 - The USB 3 PHY starts in two calls because its PLL has to be set up before the pipe clock and its lanes after it.
 - The controller is identified first. Its soft reset waits as its release requires and must finish before a start or a stop counts as done. A stop also needs the halted bit of the controller. Until a stop is confirmed, the kit refuses to touch the PHYs because the controller may still use memory.
 - The board supplies the tuning of the repeater, two settings of the USB 3 PHY, the side of the plug and the speed.
-- The kit sets up no event buffer, no endpoint and no interrupt. The host role, DisplayPort, the vendor endpoints and waking from suspend are not covered.
+- `Usb.c` sets up no event buffer, no endpoint and no interrupt. Either the driver of the operating system does that or `UsbDevice.c`. The host role, DisplayPort, the vendor endpoints and waking from suspend are not covered.
 
 The settings of both PHYs and the repeater and the controls of the glue match the `phy-qcom-m31-eusb2`, `phy-qcom-qmp-combo`, `phy-qcom-eusb2-repeater` and `dwc3-msm` modules of Madrid `OS4.0.37.0.XEOCNXM`. The soft reset, its waits and the halted bit follow the public Linux driver for this controller family. The release of the controller is only known on a running device. It was not verified whether the register for the debugger reads back, which the kit requires, or which settings survive a later reset by the driver. Most settings of the USB 3 PHY are written without a check, as the vendor does.
+
+### Device
+
+`kits/ArtLinks/UsbDevice.c` is a driver for the prepared controller. It answers a host through 16 KiB of memory that it shares with the controller. It does not know what the device is: the owner supplies the descriptors and answers every request but SET_ADDRESS.
+
+- The owner polls `art_usb_device_take` or lets the controller raise its interrupt and then calls it until nothing is left. Attaching, bus resets, sleep, requests of the host and finished buffers arrive there one by one.
+- Up to 14 buffers wait at each bulk or interrupt endpoint. One more is reported as full and is not taken. Every accepted buffer comes back exactly once and in its order, as done or as cancelled.
+- A buffer comes back only after the controller has given it up. Cancelling, a bus reset and unplugging end the transfers first and wait for the report of the controller. A setup packet that nobody has read can hold that report up, so the kit never ends another transfer during the later stages of a control transfer.
+- A new request of the host, a request in the wrong direction and a host that goes to sleep end a control transfer at any point.
+- `art_usb_device_stop` ends all transfers, takes the device off the bus and waits up to 200 ms until the controller reports that it has halted. Until then no buffer comes back. If it never halts, `art_usb_stop` with its reset or a reset by the board does the same job.
+- A command that fails, a lost report or a count that cannot be true ends the operation. After that only stopping is accepted, because nobody knows who has which buffer.
+- The fastest speed is 5 Gbit/s on one lane. Power saving states of the link are turned off. Isochronous endpoints, streams, test modes and waking the host are not supported. The kit leaves the sizes of the transmit buffers as the reset does and refuses an endpoint with larger packets.
+
+The registers, transfer blocks, reports and the order of the calls follow the [public Linux driver](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/usb/dwc3) for this controller family. No code was copied. Only a simulated controller and host were used, which refuse what that driver avoids. These points are only known on a running device:
+
+- The release of the controller, the number of its endpoints, the width of its memory and the size of each transmit buffer.
+- Whether the controller also reports the end of a transfer that was already over, and the end of one while the cable is out. If it does not, the endpoint stays busy until the device stops.
+- Whether the shared memory can be cached or needs another mapping.
 
 ## PCIe
 

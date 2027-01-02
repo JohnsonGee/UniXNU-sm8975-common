@@ -34,7 +34,7 @@ enum {
 static const uint32_t RUN = 1u << 31;
 
 // Progress of each PHY and of the controller
-enum { OFF, BEGUN, LOADED, RUNNING };
+enum { OFF, BEGUN, LOADED, RUNNING, CLAIMED };
 
 // eUSB2 PHY with a 38.4 MHz reference
 static const struct { uint16_t offset; uint8_t mask, value; } usb2[] = {
@@ -296,9 +296,18 @@ bool art_usb_start(struct ArtUsb *u, bool super_speed)
     return true;
 }
 
+bool art_usb_claimed(const struct ArtUsb *u) { return opened(u) && u->controller == CLAIMED; }
+
+bool art_usb_claim(struct ArtUsb *u)
+{
+    if (!opened(u) || u->controller != RUNNING) return false;
+    u->controller = CLAIMED;
+    return true;
+}
+
 bool art_usb_vbus(struct ArtUsb *u, bool present)
 {
-    return opened(u) && u->controller == RUNNING && report_vbus(u, present);
+    return opened(u) && u->controller >= RUNNING && report_vbus(u, present);
 }
 
 bool art_usb_stop(struct ArtUsb *u)
