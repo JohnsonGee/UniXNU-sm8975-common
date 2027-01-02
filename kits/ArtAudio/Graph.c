@@ -23,12 +23,12 @@ enum { PCM = 0x09001000, FIXED_POINT = 1, LITTLE_ENDIAN = 1 };
 enum { ALTERNATING = 1, SEPARATE = 3 };  // channels in memory and between modules
 enum { MODULES = 4, FROM = 1, INTO = 2 };  // in a chain, and the two ports of a module
 
-static void add(struct ArtCommand *c, uint32_t value)
+static void add(struct ArtAudioCommand *c, uint32_t value)
 {
     c->words[c->count++] = value;
 }
 
-static void add_four(struct ArtCommand *c, uint32_t w, uint32_t x, uint32_t y, uint32_t z)
+static void add_four(struct ArtAudioCommand *c, uint32_t w, uint32_t x, uint32_t y, uint32_t z)
 {
     add(c, w);
     add(c, x);
@@ -42,7 +42,7 @@ static uint32_t halves(uint32_t low, uint32_t high)
 }
 
 // A command starts with the place of its data. Zeros and a size mean: right here.
-static void begin(struct ArtCommand *c, uint32_t to, uint32_t opcode)
+static void begin(struct ArtAudioCommand *c, uint32_t to, uint32_t opcode)
 {
     c->to = to;
     c->opcode = opcode;
@@ -50,25 +50,25 @@ static void begin(struct ArtCommand *c, uint32_t to, uint32_t opcode)
     add_four(c, 0, 0, 0, 0);
 }
 
-static void end(struct ArtCommand *c)
+static void end(struct ArtAudioCommand *c)
 {
     c->words[3] = 4*(c->count - 4);
 }
 
 // A block sets one thing of a module. It is filled up to 8 bytes, which count.
-static uint32_t block(struct ArtCommand *c, uint32_t module, uint32_t what)
+static uint32_t block(struct ArtAudioCommand *c, uint32_t module, uint32_t what)
 {
     add_four(c, module, what, 0, 0);
     return c->count;
 }
 
-static void close(struct ArtCommand *c, uint32_t start)
+static void close(struct ArtAudioCommand *c, uint32_t start)
 {
     if (c->count % 2) add(c, 0);
     c->words[start - 2] = 4*(c->count - start);
 }
 
-static void property(struct ArtCommand *c, uint32_t what, uint32_t value)
+static void property(struct ArtAudioCommand *c, uint32_t what, uint32_t value)
 {
     add(c, what);
     add(c, 4);
@@ -141,7 +141,7 @@ static uint32_t kind(const struct ArtGraph *g, uint32_t number)
     }
 }
 
-static void add_container(struct ArtCommand *c, const struct ArtGraph *g, bool device)
+static void add_container(struct ArtAudioCommand *c, const struct ArtGraph *g, bool device)
 {
     enum { CODERS = 2, INTERFACES = 3, OF_STREAM = 1, OF_DEVICES = 4, STACK_BYTES = 8192, ADSP = 2 };
     add(c, container(g, device));
@@ -152,7 +152,7 @@ static void add_container(struct ArtCommand *c, const struct ArtGraph *g, bool d
     property(c, PROCESSOR, ADSP);
 }
 
-static void add_modules(struct ArtCommand *c, const struct ArtGraph *g, bool device)
+static void add_modules(struct ArtAudioCommand *c, const struct ArtGraph *g, bool device)
 {
     uint32_t count = 0;
     add(c, sub_graph(g));
@@ -169,7 +169,7 @@ static void add_modules(struct ArtCommand *c, const struct ArtGraph *g, bool dev
 }
 
 // 124 words, which is the longest command.
-void art_command_open(struct ArtCommand *c, const struct ArtGraph *g)
+void art_command_open(struct ArtAudioCommand *c, const struct ArtGraph *g)
 {
     enum { LOW_LATENCY = 2, RECORDING = 1, PLAYING = 2, FOR_PLAYING = 1, FOR_RECORDING = 2 };
     begin(c, ART_SERVICE_GRAPHS, ART_ASK_OPEN);
@@ -212,7 +212,7 @@ void art_command_open(struct ArtCommand *c, const struct ArtGraph *g)
 }
 
 // The places of the channels, with bytes or with 16 bits for each
-static void add_places(struct ArtCommand *c, uint32_t channels, uint32_t bits)
+static void add_places(struct ArtAudioCommand *c, uint32_t channels, uint32_t bits)
 {
     const uint64_t places = art_audio_places(channels);
     for (uint32_t i = 0; i < channels; i += 32 / bits) {
@@ -224,14 +224,14 @@ static void add_places(struct ArtCommand *c, uint32_t channels, uint32_t bits)
 }
 
 // How one sample lies in memory. 24 bits use the lower ones of a word.
-static void add_sample(struct ArtCommand *c, const struct ArtFormat *f)
+static void add_sample(struct ArtAudioCommand *c, const struct ArtFormat *f)
 {
     enum { LOWER = 1 };
     add(c, halves(f->bits, LOWER));
     add(c, halves(f->bits == 16 ? 16 : 32, f->bits - 1));
 }
 
-static void add_i2s(struct ArtCommand *c, const struct ArtGraph *g)
+static void add_i2s(struct ArtAudioCommand *c, const struct ArtGraph *g)
 {
     const struct ArtEndpoint *const e = g->endpoint;
     const uint32_t start = block(c, interface(g), I2S_INTERFACE);
@@ -241,7 +241,7 @@ static void add_i2s(struct ArtCommand *c, const struct ArtGraph *g)
     close(c, start);
 }
 
-static void add_codec(struct ArtCommand *c, const struct ArtGraph *g)
+static void add_codec(struct ArtAudioCommand *c, const struct ArtGraph *g)
 {
     const struct ArtEndpoint *const e = g->endpoint;
     uint32_t start = block(c, interface(g), CODEC_INTERFACE);
@@ -254,7 +254,7 @@ static void add_codec(struct ArtCommand *c, const struct ArtGraph *g)
     close(c, start);
 }
 
-static void add_slots(struct ArtCommand *c, const struct ArtGraph *g)
+static void add_slots(struct ArtAudioCommand *c, const struct ArtGraph *g)
 {
     enum { FRAME_US = 1000, LONGEST_US = 100000 };
     const struct ArtEndpoint *const e = g->endpoint;
@@ -274,7 +274,7 @@ static void add_slots(struct ArtCommand *c, const struct ArtGraph *g)
     close(c, start);
 }
 
-void art_command_shape(struct ArtCommand *c, const struct ArtGraph *g)
+void art_command_shape(struct ArtAudioCommand *c, const struct ArtGraph *g)
 {
     // What leaves the converter is for the interface to play and for the memory to record.
     const struct ArtFormat *const memory = g->format, *const wire = &g->endpoint->format;
@@ -313,7 +313,7 @@ void art_command_shape(struct ArtCommand *c, const struct ArtGraph *g)
     end(c);
 }
 
-void art_command_format(struct ArtCommand *c, const struct ArtGraph *g)
+void art_command_format(struct ArtAudioCommand *c, const struct ArtGraph *g)
 {
     const struct ArtFormat *const f = g->format;
     begin(c, art_graph_memory(g), ART_ASK_SET);
@@ -329,7 +329,7 @@ void art_command_format(struct ArtCommand *c, const struct ArtGraph *g)
     end(c);
 }
 
-void art_command_graph(struct ArtCommand *c, const struct ArtGraph *g, uint32_t opcode)
+void art_command_graph(struct ArtAudioCommand *c, const struct ArtGraph *g, uint32_t opcode)
 {
     begin(c, ART_SERVICE_GRAPHS, opcode);
     const uint32_t start = block(c, ART_SERVICE_GRAPHS, GRAPH_LIST);
@@ -339,12 +339,12 @@ void art_command_graph(struct ArtCommand *c, const struct ArtGraph *g, uint32_t 
     end(c);
 }
 
-void art_command_state(struct ArtCommand *c)
+void art_command_state(struct ArtAudioCommand *c)
 {
     begin(c, ART_SERVICE_GRAPHS, ART_ASK_STATE);
 }
 
-void art_command_clock(struct ArtCommand *c, const struct ArtEndpoint *e, bool on)
+void art_command_clock(struct ArtAudioCommand *c, const struct ArtEndpoint *e, bool on)
 {
     begin(c, ART_SERVICE_CLOCKS, on ? ART_ASK_CLOCK_ON : ART_ASK_CLOCK_OFF);
     const uint32_t start = block(c, ART_SERVICE_CLOCKS, CLOCK);
@@ -361,7 +361,7 @@ void art_command_clock(struct ArtCommand *c, const struct ArtEndpoint *e, bool o
 
 // The commands for memory have their data in the place of the first words.
 
-void art_command_map(struct ArtCommand *c, uint64_t address, uint32_t bytes)
+void art_command_map(struct ArtAudioCommand *c, uint64_t address, uint32_t bytes)
 {
     enum { POOL = 3 };
     c->to = ART_SERVICE_GRAPHS;
@@ -374,7 +374,7 @@ void art_command_map(struct ArtCommand *c, uint64_t address, uint32_t bytes)
     add(c, bytes);
 }
 
-void art_command_unmap(struct ArtCommand *c, uint32_t handle)
+void art_command_unmap(struct ArtAudioCommand *c, uint32_t handle)
 {
     c->to = ART_SERVICE_GRAPHS;
     c->opcode = ART_ASK_UNMAP;
@@ -382,7 +382,7 @@ void art_command_unmap(struct ArtCommand *c, uint32_t handle)
     add(c, handle);
 }
 
-void art_command_buffer(struct ArtCommand *c, const struct ArtGraph *g, uint32_t handle, uint64_t address,
+void art_command_buffer(struct ArtAudioCommand *c, const struct ArtGraph *g, uint32_t handle, uint64_t address,
                         uint32_t bytes)
 {
     enum { WITHOUT_TIME = 0xff00 };

@@ -41,6 +41,11 @@ class Objects(unittest.TestCase):
                     subprocess.run(["clang", f"-std={standard}", *WARNINGS, "-fsyntax-only", "-x", language, "-"], check=True,
                                    input=f'#include "{header.relative_to(KIT).as_posix()}"\n', text=True)
 
+    def test_all_headers(self):
+        """Board code may use any of the kits in one file, so no name of a type or constant is there twice."""
+        every = "".join(f'#include "{header.relative_to(KIT).as_posix()}"\n' for header in sorted(KIT.glob("*/*.h")))
+        subprocess.run(["clang", "-std=c11", *WARNINGS, "-fsyntax-only", "-x", "c", "-"], check=True, input=every, text=True)
+
 
 if __name__ == "__main__":
     unittest.main()

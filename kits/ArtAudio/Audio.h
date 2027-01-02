@@ -66,7 +66,7 @@ struct ArtAudio {
         uint32_t show, give, send;   // next period of each kind
         struct { uint32_t state, from, bytes; } periods[ART_AUDIO_PERIODS];
     } streams[ART_AUDIO_STREAMS];
-    struct ArtCommand command;
+    struct ArtAudioCommand command;
     // The one command that waits for its answer
     uint32_t to, opcode, token, turn;
     bool busy, sent;

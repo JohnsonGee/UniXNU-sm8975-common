@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-enum { ART_AUDIO_CHANNELS = 8, ART_COMMAND_WORDS = 128 };
+enum { ART_AUDIO_CHANNELS = 8, ART_AUDIO_WORDS = 128 };
 
 // Samples are signed and little-endian, and the channels alternate. 24 bits are the
 // lower ones of a word with 32.
@@ -55,9 +55,9 @@ struct ArtGraph {
     const struct ArtEndpoint *endpoint;
 };
 
-struct ArtCommand {
+struct ArtAudioCommand {
     uint32_t to, opcode, count;
-    uint32_t words[ART_COMMAND_WORDS];
+    uint32_t words[ART_AUDIO_WORDS];
 };
 
 // Places of the channels: 1 front left, 2 front right, 3 center, 4 and 5 surround,
@@ -67,16 +67,16 @@ uint64_t art_audio_places(uint32_t channels);
 // Number of the module that exchanges buffers with us.
 uint32_t art_graph_memory(const struct ArtGraph *graph);
 
-void art_command_state(struct ArtCommand *command);   // are the services ready
-void art_command_open(struct ArtCommand *command, const struct ArtGraph *graph);
-void art_command_shape(struct ArtCommand *command, const struct ArtGraph *graph);  // all formats but one
-void art_command_format(struct ArtCommand *command, const struct ArtGraph *graph);  // of the memory, to play
-void art_command_graph(struct ArtCommand *command, const struct ArtGraph *graph, uint32_t opcode);  // of Codes.h
-void art_command_clock(struct ArtCommand *command, const struct ArtEndpoint *endpoint, bool on);
-void art_command_map(struct ArtCommand *command, uint64_t address, uint32_t bytes);
-void art_command_unmap(struct ArtCommand *command, uint32_t handle);
+void art_command_state(struct ArtAudioCommand *command);   // are the services ready
+void art_command_open(struct ArtAudioCommand *command, const struct ArtGraph *graph);
+void art_command_shape(struct ArtAudioCommand *command, const struct ArtGraph *graph);  // all formats but one
+void art_command_format(struct ArtAudioCommand *command, const struct ArtGraph *graph);  // of the memory, to play
+void art_command_graph(struct ArtAudioCommand *command, const struct ArtGraph *graph, uint32_t opcode);  // of Codes.h
+void art_command_clock(struct ArtAudioCommand *command, const struct ArtEndpoint *endpoint, bool on);
+void art_command_map(struct ArtAudioCommand *command, uint64_t address, uint32_t bytes);
+void art_command_unmap(struct ArtAudioCommand *command, uint32_t handle);
 // Give a buffer with samples or ask for one
-void art_command_buffer(struct ArtCommand *command, const struct ArtGraph *graph, uint32_t handle, uint64_t address,
+void art_command_buffer(struct ArtAudioCommand *command, const struct ArtGraph *graph, uint32_t handle, uint64_t address,
                         uint32_t bytes);
 
 #ifdef __cplusplus

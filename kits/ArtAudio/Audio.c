@@ -188,7 +188,7 @@ static struct ArtGraph graph_of(const struct ArtAudio *a, uint32_t i)
 
 static void write_command(struct ArtAudio *a)
 {
-    struct ArtCommand *const c = &a->command;
+    struct ArtAudioCommand *const c = &a->command;
     const uint32_t i = a->turn;
     if (i == NOBODY) { art_command_state(c); return; }
     const struct ArtGraph g = graph_of(a, i);
@@ -216,7 +216,7 @@ static uint32_t port_of(uint32_t to, uint32_t stream)
 
 static enum ArtSent send(struct ArtAudio *a, uint32_t stream, uint32_t token)
 {
-    const struct ArtCommand *const c = &a->command;
+    const struct ArtAudioCommand *const c = &a->command;
     const struct ArtPacket packet = {port_of(c->to, stream), c->to, token, c->opcode, c->words, c->count};
     return art_gpr_send(&a->gpr, &packet);
 }
