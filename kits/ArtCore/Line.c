@@ -31,7 +31,7 @@ static uint32_t take(struct ArtLine *l, bool *found)
 {
     uint32_t fired = 0;
     *found = l->source.take(l->source.context, l->ids, l->used, &fired);
-    fired = *found ? fired & l->on : 0;
+    fired &= l->on;
     l->on &= ~fired;
     return fired;
 }

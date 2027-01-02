@@ -21,7 +21,8 @@ struct ArtSource {
     // Turn off and clear everything that raises the line, also what nobody uses,
     // and read back so that the line is low before this returns. used has one bit
     // for each valid place of ids and fired one for each that had an event. False
-    // means that nothing was found.
+    // means that nothing was found. A cause that had one but does not confirm that
+    // it is off counts as fired and not as found, because its user has to look.
     bool (*take)(void *context, const uint32_t *ids, uint32_t used, uint32_t *fired);
 };
 
