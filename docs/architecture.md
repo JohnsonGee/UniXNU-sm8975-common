@@ -6,7 +6,7 @@
 device repository                 board facts, order of blocks, IOKit classes
         |
         v
-ArtLinks  ArtGpu  ArtDisplay  ArtAudio
+ArtLinks  ArtGpu  ArtDisplay  ArtAudio  ArtSensor
         |
         v
 ArtPower  ArtRemote  ArtCamera

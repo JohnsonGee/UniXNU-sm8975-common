@@ -23,7 +23,8 @@ NOTICE = ("SPDX-License-Identifier: MPL-2.0", "Copyright (c) 20")
 # A kit may include the kits that it is built on, and nothing else.
 BUILT_ON = {"ArtCore": set(), "ArtPower": {"ArtCore"}, "ArtLinks": {"ArtCore", "ArtPower"},
             "ArtRemote": {"ArtCore"}, "ArtGpu": {"ArtCore", "ArtPower"}, "ArtCamera": {"ArtCore"},
-            "ArtDisplay": {"ArtCore", "ArtRemote"}, "ArtAudio": {"ArtCore", "ArtRemote"}}
+            "ArtDisplay": {"ArtCore", "ArtRemote"}, "ArtAudio": {"ArtCore", "ArtRemote"},
+            "ArtSensor": {"ArtRemote"}}
 
 
 def tracked():

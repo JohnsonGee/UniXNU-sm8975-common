@@ -12,6 +12,7 @@ The other processors of the SoC. It is built on ArtCore.
 | `Glink.c` | named channels |
 | `Message.c` | whole messages on a channel |
 | `Qrtr.c` | messages between programs and the list of services |
+| `Qmi.c` | header and fields of a message to a service |
 | `Adsp.c` | start and stop of the ADSP |
 
 ## Shared memory and signals
@@ -70,4 +71,6 @@ The packets, their types, the node number 1 for this processor and the limits of
 - The parts of one message have to follow each other. If another message starts in between, the first one is lost. Linux puts both together.
 - Packets are not passed on from one processor to another one. Qualcomm's kernel does that for processors that have no link of their own, such as an external modem.
 
-Only known on a running device: the node numbers, the services and how many there are, the buffers that the firmware lends, and whether it ever mixes the parts of two messages. The content of the messages (QMI) is not covered.
+Only known on a running device: the node numbers, the services and how many there are, the buffers that the firmware lends, and whether it ever mixes the parts of two messages. What the services want to hear is not covered here.
+
+`Qmi.c` reads and writes the envelope that most services use for their messages (QMI): a header of seven bytes, then fields with a number, a length and data. A message in which any length is wrong is refused. The layout comes from `drivers/soc/qcom/qmi_encdec.c` and `include/linux/soc/qcom/qmi.h` of Linux. The kits for the [sensors](sensor.md) use it.
