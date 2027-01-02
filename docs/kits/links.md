@@ -114,8 +114,8 @@ The WCN8850 (`17cb:1111`) has no firmware of its own. Its ROM fetches a loader f
 - All channels stay closed and the chip is kept awake. Channels, power saving, the board file, the calibration, the PHY microcode and the patch for the security processor are not covered. Those files go to the running firmware over its channels.
 - The serial number and the hash of the key are never read.
 
-The registers, the order of the steps and the size of the pieces follow the [public MHI driver](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/bus/mhi/host) and the [public platform driver](https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/wlan/platform) for this chip. No code was copied. The layouts and texts were compared with the [public firmware](https://git.codelinaro.org/clo/ath-firmware/ath12k-firmware) of two sister chips, the WCN7850 and the QCC2072. The kit accepts the structure of both and refuses them for their names. Only a simulated chip was used. These points are only known on a running device:
+The registers, the order of the steps and the size of the pieces follow the [public MHI driver](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/bus/mhi/host) and the [public platform driver](https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/wlan/platform) for this chip. No code was copied. The layouts and texts were compared with the [public firmware](https://git.codelinaro.org/clo/ath-firmware/ath12k-firmware) of two sister chips, the WCN7850 and the QCC2072. The kit accepts the structure of both and refuses them for their names. Both files of the Madrid release `OS4.0.37.0.XEOCNXM` were checked on a computer and are accepted, each for the version of the chip that its variant names. Only a simulated chip was used. These points are only known on a running device:
 
-- The version of the chip, and whether the variant of its firmware names one.
+- The version of the chip.
 - Whether the chip starts while its MSIs are turned off. The public drivers always turn them on.
 - How long each stage takes. The vendor allows a minute, which includes finding the file.
