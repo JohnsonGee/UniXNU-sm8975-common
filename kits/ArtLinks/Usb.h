@@ -81,6 +81,11 @@ bool art_usb3_phy_stop(struct ArtUsb *usb);
 // failure only stop is accepted.
 bool art_usb_start(struct ArtUsb *usb, bool super_speed);
 
+// For UsbDevice.h: take the prepared controller, once after each start, and ask
+// whether it is still taken.
+bool art_usb_claim(struct ArtUsb *usb);
+bool art_usb_claimed(const struct ArtUsb *usb);
+
 // Report a host on the cable. The PHYs do not sense it themselves.
 bool art_usb_vbus(struct ArtUsb *usb, bool present);
 

@@ -179,6 +179,7 @@ DOMAINS = {
     "VIDEO_CX": (0x20f81cc, 0x20f81d0, 15, False),
     "CAM_TITAN_TOP_CX": (0x958e388, 0x958e38c, 15, False), "CAM_TITAN_TOP": (0x958e330, 0x958e334, 15, False)}
 PARENTS = {"CAM_TITAN_TOP": "CAM_TITAN_TOP_CX"}
+GX = 0x3d68024
 RESETS = {"UFS": (0x177000, 0), "USB": (0x139000, 0), "USB2_PHY": (0x112000, 0), "USB3_PHY": (0x150000, 0),
           "USB3_COMMON": (0x150008, 0), "PCIE": (0x16b000, 0), "PCIE_PHY": (0x16c01c, 0),
           "VIDEO_AXI0C": (0x132020, 2), "VIDEO_CTL_FREERUN": (0x20f8160, 2)}
@@ -192,7 +193,8 @@ STANDING = {"GPUCC": (0x3d993a4, 0x3d99704, 0x3d990e4, 0x3d99008, 0x3d98060, 0x3
             "CAMCC": (0x958e308, 0x958e39c, 0x958e3e0, 0x958e3d8, 0x958e360, 0x958e3d0, 0x958e364, 0x958e3a0,
                       0x958e2f4)}
 BLOCKS = {"GCC": (0x100000, 0x2f4200), "TCSR": (0x3b13040, 0x1000), "GPUCC": (0x3d90000, 0x9800),
-          "VIDEOCC": (0x20f0000, 0x10000), "MCLKCC": (0x1760000, 0x6000), "CAMCC": (0x956d000, 0x80000)}
+          "VIDEOCC": (0x20f0000, 0x10000), "MCLKCC": (0x1760000, 0x6000), "CAMCC": (0x956d000, 0x80000),
+          "GXCLK": (0x3d68024, 8)}
 PLLS = {"GPU_PLL": 0x3d90000, "VIDEO_PLL0": 0x20f0000, "VIDEO_PLL1": 0x20f1000, "VIDEO_PLL2": 0x20f2000,
         "VIDEO_PLL3": 0x20f3000, "CAM_PLL0": 0x956d000}
 # Output bit, position of the divider field in the user register, its value and the ratio
@@ -303,6 +305,8 @@ class Board:
         block = block_of(address)
         if block in GATES and not all(self.get(gate) & 1 for gate in GATES[block]):
             raise Violation(f"{block} has no register clock")
+        if block == "GXCLK" and "GPU_CX" not in self.up:
+            raise Violation("the registers of GX are not powered")
 
     # State of the clock tree
 
@@ -378,7 +382,9 @@ class Board:
             value |= 0 if self.active(self.roots_at[address]) else OFF
         elif address in (0x100000, 0x104000, 0x105000):
             value = OFF if address in self.locked else 0
-        elif not (self.expected(address) or address in self.controls or address in self.others or any(
+        elif address == GX + 4:
+            value = 0 if "GX" in self.hung else 1 << 16 if "GX" in self.up else 1 << 15
+        elif not (address == GX or self.expected(address) or address in self.controls or address in self.others or any(
                 0 <= address - base < 0x40 and not address % 4 for base in PLLS.values())):
             raise Violation(f"unknown register {address:#x}")
         return value
@@ -402,6 +408,11 @@ class Board:
             raise Violation(f"a foreign vote changed in {address:#x}")
         if address in self.controls:
             self.domain(self.controls[address], before, value)
+        elif address == GX:
+            if value & 7 != 1:
+                raise Violation("only the GMU turns GX on")
+            if "GX" not in self.stuck:
+                self.later(lambda: self.up.discard("GX"))
         elif address in self.roots_at:
             value = self.command(self.roots_at[address], value)
         elif address == PLL_VOTES:
@@ -522,7 +533,7 @@ class Clock(Bridge):
     source, harness = "ArtPower/Clock.c", "clock.c"
     clocks, domains, resets, blocks = (names("Art" + kind) for kind in ("Clock", "Domain", "Reset", "Block"))
 
-    def attach(self, polls=4, mapped=63, start=True, **state):
+    def attach(self, polls=4, mapped=127, start=True, **state):
         """A new device. The process stays and starts over with a closed owner."""
         device = Board(**state)
         if self.kit:
@@ -790,6 +801,36 @@ class Clock(Bridge):
         device.stuck.add("GPU_CX")
         self.assertEqual(self.domain("GPU_CX"), 0)
         self.assertTrue(paused)
+
+    def test_domain_of_the_gmu(self):
+        """GX is only ever turned off, whatever state the GMU has left it in, and only on top of GPU_CX."""
+        for control in (0, 2, 4, 6, 0x0022_f800):
+            for lag in (0, 3):
+                device = self.attach()
+                self.assertEqual((self.call("G", 0), device.accesses > 0), ([0], True))
+                count = device.accesses
+                self.assertEqual((self.call("G", 0), device.accesses), ([0], count))
+                self.assertEqual(self.domain("GPU_CX"), 1)
+                device.up.add("GX")
+                device.store[GX], device.lag = control, lag
+                device.stuck.add("GX")
+                self.assertEqual((self.call("G", 0), "GX" in device.up), ([0], True))
+                device.stuck.clear()
+                for _ in range(2):
+                    self.assertEqual((self.call("G", 0), device.up), ([1], {"GPU_CX"}))
+                    self.assertEqual(device.get(GX), control & ~6 | 1)
+                # A domain that reports nothing is not off.
+                device.up.add("GX")
+                device.hung.add("GX")
+                self.assertEqual(self.call("G", 0), [0])
+                device.hung.clear()
+                device.dead = True
+                self.assertEqual((self.call("G", 0), self.domain("GPU_CX", False)), ([0], 0))
+                # The first step of GPU_CX to turn off is not confirmed.
+                device.dead, count = False, device.accesses
+                self.assertEqual((self.call("G", 0), device.accesses), ([0], count))
+        device = self.attach(mapped=63)
+        self.assertEqual((self.domain("GPU_CX"), self.call("G", 0)), (1, [0]))
 
     def test_resets_and_selectors(self):
         device = self.attach()
