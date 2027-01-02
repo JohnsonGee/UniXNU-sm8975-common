@@ -270,7 +270,7 @@ static void add_slots(struct ArtAudioCommand *c, const struct ArtGraph *g)
     add(c, e->follows);  // the bit clock too, and neither edge is swapped
     close(c, start);
     start = block(c, interface(g), FRAME_TIME);
-    add_four(c, FRAME_US, 1, 1, LONGEST_US);
+    add_four(c, FRAME_US, 0, 1, LONGEST_US);  // always the first number, so the range does not matter
     close(c, start);
 }
 

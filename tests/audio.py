@@ -377,7 +377,7 @@ class AudioService(Router):
             need(sync_rate == rate and slots.bit_count()*lines.bit_count() == count and not slots >> total and
                  bits <= width <= 32 and max(mode, sync, delay) <= 2 and max(shared, sync_source, inverted) <= 1 and
                  bit_clock == 1 - sync_source and swapped == [0, 0], "frames of the interface")
-            need(graph.setting(device, "time") == (1000, 1, 1, 100000), "time of a frame")
+            need(graph.setting(device, "time") == (1000, 0, 1, 100000), "time of a frame")
         graph.interface = kind, group, index
         graph.wire = Format(rate, bits, PLACES[count])
         between = graph.setting(converter, "converter")

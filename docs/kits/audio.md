@@ -57,6 +57,8 @@ the SM8650, the SM8750 and Kaanapali. Differences from Linux:
 - All settings of the interface, the converter and the coder go out in one command. Linux sends one for each module.
 - The commands that map memory have no zeros at their end. Linux sends 16 bytes more.
 - An answer counts only if its number, sender, receiver and kind match the command.
+- An interface with slots always has frames of 1 ms. Linux lets the ADSP choose another duration. The vendor forbids that in
+  the tuning file of the Xiaomi 18 Pro Max (`Mi_acdb_cal.acdb` in the official package OS4.0.37.0.XEOCNXM).
 
 Chosen here, because no source states it for this chip:
 
@@ -66,6 +68,9 @@ Chosen here, because no source states it for this chip:
 - The number of channels of an interface with slots is the number of its slots times the number of its lines.
 
 ## Not covered
+
+The vendor's file also sets `0x08001B12` and `0x08001B13` for an interface with slots. No public source says what they are,
+so they are not sent here.
 
 Volume, effects, calibration, compressed formats, speaker protection, echo cancellation, several programs on one output,
 shared position buffers, the clocks of the codec blocks and the notice that the audio part of the ADSP has restarted on
