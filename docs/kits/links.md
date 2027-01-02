@@ -9,6 +9,8 @@ Controllers that connect storage, peripherals and chips. It is built on ArtCore 
 | `Usb.c` | USB controller in the device role and its PHYs |
 | `UsbDevice.c` | control transfers, endpoints and events of that controller |
 | `Pcie.c` | PCIe root port 0 and its PHY |
+| `RadioImage.c` | recognises the Wi-Fi firmware of the WCN8850 |
+| `RadioBoot.c` | loads that firmware over PCIe |
 
 ## I2C
 
@@ -91,3 +93,29 @@ The registers, transfer blocks, reports and the order of the calls follow the [p
 The PHY table equals `qcom,phy-sequence` in the Madrid device tree. The other registers, the stream hash and the waits match the `pci-msm-drv` module of Madrid `OS4.0.37.0.XEOCNXM`. It also contains the MSI receiver, which the Madrid device tree does not select, and the event for a lost link. That the events 23 to 30 of the wrapper let the MSIs through is known from the public Linux driver, and the module turns them on as well. The bus numbers and the memory window follow the public Synopsys register layout. Like the public driver, the kit starts the PHY only after the pipe clocks and resets it at the end. It also ends the training and waits until the link is down, where the module relies on PERST alone.
 
 Only simulated registers were used. Not verified on hardware are the value that firmware leaves in the clock request register, where the kit clears bit 0 like the module without CESTA and keeps bit 3, the meaning of the masks that two feature bits announce, whether a missing device reads as all ones instead of raising a bus error, and whether the MSI receiver really raises its interrupt. The Madrid device tree does not name that interrupt, because the vendor sends MSIs to the GIC.
+
+## Wi-Fi firmware
+
+The WCN8850 (`17cb:1111`) has no firmware of its own. Its ROM fetches a loader from the memory of the host, and the loader fetches the firmware. Both come from one local file that the owner supplies. Nothing is downloaded and no firmware belongs to this repository.
+
+`kits/ArtLinks/RadioImage.c` checks the file. It accepts both layouts that are known: a loader in the first 512 KiB with the firmware behind it, or one image that holds both.
+
+- Every segment must lie inside its own image, in the file and in the 32-bit addresses of the chip. A file that lost its end is refused, wherever it ends.
+- The name of the firmware must belong to the family `WLAN.CNG`. A file with the name of another chip, also beside the right one, is refused.
+- If the variant names a version of the chip, it must be the one that `art_radio_chip` has read. If it names none, the owner has to know the version from the name of the file: with `20` for version 2, without for version 1.
+- The kit checks neither the signature nor the hashes. The ROM and the loader do.
+
+`kits/ArtLinks/RadioBoot.c` starts the chip through MHI without interrupts. `RadioBoot.h` states what the owner does before and when the memory comes back.
+
+- It starts only a chip that waits in its ROM without an error. All addresses must lie in the range that the owner names, which the chip is told as well. Until all of that is checked, nothing is written.
+- `art_radio_step` does what is due and never waits. The owner decides how long a stage may take. Registers that read as all ones are no progress and no success, because only the owner knows the state of the link.
+- A refused image, a system error, an event that tells of a crash or a wrong place in the event ring ends the start. The chip then needs a reset.
+- The firmware counts as running after the transfer was confirmed, the event has arrived and the register says the same.
+- All channels stay closed and the chip is kept awake. Channels, power saving, the board file, the calibration, the PHY microcode and the patch for the security processor are not covered. Those files go to the running firmware over its channels.
+- The serial number and the hash of the key are never read.
+
+The registers, the order of the steps and the size of the pieces follow the [public MHI driver](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/bus/mhi/host) and the [public platform driver](https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/wlan/platform) for this chip. No code was copied. The layouts and texts were compared with the [public firmware](https://git.codelinaro.org/clo/ath-firmware/ath12k-firmware) of two sister chips, the WCN7850 and the QCC2072. The kit accepts the structure of both and refuses them for their names. Only a simulated chip was used. These points are only known on a running device:
+
+- The version of the chip, and whether the variant of its firmware names one.
+- Whether the chip starts while its MSIs are turned off. The public drivers always turn them on.
+- How long each stage takes. The vendor allows a minute, which includes finding the file.
