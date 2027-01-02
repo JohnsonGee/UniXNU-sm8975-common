@@ -99,24 +99,32 @@ uint32_t art_pipe_writable(const struct ArtPipe *p)
     return busy < p->out_bytes - RESERVE ? p->out_bytes - RESERVE - busy : 0;
 }
 
-bool art_pipe_send(const struct ArtPipe *p, uint32_t first, uint32_t second, const void *data,
-                      uint32_t bytes)
+bool art_pipe_send_both(const struct ArtPipe *p, uint32_t first, uint32_t second, const void *head,
+                           uint32_t head_bytes, const void *data, uint32_t bytes)
 {
     const uint32_t room = art_pipe_writable(p);
-    const uint8_t *const from = data;
-    if (room == ART_PIPE_DAMAGED || room < UNIT || bytes > room - UNIT || (bytes && !from)) return false;
+    const uint8_t *const parts[] = {head, data};
+    if (room == ART_PIPE_DAMAGED || room < UNIT || head_bytes > room - UNIT ||
+        bytes > room - UNIT - head_bytes || (head_bytes && !head) || (bytes && !data)) return false;
+    const uint32_t total = head_bytes + bytes;
     uint32_t to = load(p, p->cursors + OUT_HEAD);
     store(p, p->out + to, first);
     store(p, p->out + to + 4, second);
     to = wrap(to + UNIT, p->out_bytes);
-    for (uint32_t at = 0; at < bytes; to = wrap(to + UNIT, p->out_bytes))
+    for (uint32_t at = 0; at < total; to = wrap(to + UNIT, p->out_bytes))
         for (uint32_t half = 0; half < UNIT; half += 4) {
             uint32_t word = 0;
-            for (uint32_t i = 0; i < 4 && at < bytes; ++i, ++at) word |= (uint32_t)from[at] << 8*i;
+            for (uint32_t i = 0; i < 4 && at < total; ++i, ++at)
+                word |= (uint32_t)(at < head_bytes ? parts[0][at] : parts[1][at - head_bytes]) << 8*i;
             store(p, p->out + to + half, word);
         }
     // The head makes the record visible.
     store(p, p->cursors + OUT_HEAD, to);
     art_ipcc_send(&p->ipcc, p->signal);
     return true;
+}
+
+bool art_pipe_send(const struct ArtPipe *p, uint32_t first, uint32_t second, const void *data, uint32_t bytes)
+{
+    return art_pipe_send_both(p, first, second, 0, 0, data, bytes);
 }

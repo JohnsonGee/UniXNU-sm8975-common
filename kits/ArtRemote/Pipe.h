@@ -46,6 +46,10 @@ uint32_t art_pipe_writable(const struct ArtPipe *pipe);
 bool art_pipe_send(const struct ArtPipe *pipe, uint32_t first, uint32_t second, const void *data,
                       uint32_t bytes);
 
+// The same for data in two places, such as a header and what belongs to it.
+bool art_pipe_send_both(const struct ArtPipe *pipe, uint32_t first, uint32_t second, const void *head,
+                           uint32_t head_bytes, const void *data, uint32_t bytes);
+
 #ifdef __cplusplus
 }
 #endif

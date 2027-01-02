@@ -5,6 +5,7 @@
 #include <string.h>
 #include "ArtRemote/Adsp.h"
 #include "ArtRemote/Glink.h"
+#include "ArtRemote/Qrtr.h"
 
 // All blocks belong to one simulated device, each at an offset of its own.
 #define BLOCK(name, base) \
@@ -137,6 +138,68 @@ static void glink_arguments(void)
     require(art_glink_next(&glink, &channel, 0) == ART_GLINK_FAILED);
 }
 
+static void qrtr_arguments(void)
+{
+    const struct ArtIo io = bridge(1);
+    uint32_t message[4] = {0}, buffer, length;
+    struct ArtChannel channel = {"a", 16, 32, 0, 0};
+    struct ArtGlink link = {.channels = &channel, .count = 1};
+    struct ArtMessages m = {0};
+    struct ArtQrtr q = {0};
+    struct ArtQrtrItem item;
+    struct ArtQrtrService place;
+    link.pipe.ipcc = io;
+    for (unsigned i = 0; i < 6; ++i) {
+        m.link = &link;
+        link.failed = i == 1;
+        require(!art_messages_open(i ? &m : 0, i == 2 ? 0 : &link, i == 3, i == 4 ? 0 : message, i == 5 ? 15 : 16));
+        require(!i == !!m.link);
+    }
+    link.failed = false;
+    for (unsigned i = 0; i < 2; ++i) {
+        struct ArtMessages *const some = i ? &m : 0;
+        art_messages_done(some, 1);
+        art_messages_flush(some);
+        require(!art_messages_take(some, 8, &buffer, &length) && !art_messages_send(some, 0, 0, message, 4));
+    }
+    art_messages_reset(0);
+    require(art_messages_open(&m, &link, 0, message, 16));
+    require(!art_messages_take(&m, 8, 0, &length) && !art_messages_take(&m, 8, &buffer, 0) && !link.failed);
+    // Its last buffer has the highest bit.
+    m.taken = UINT32_MAX;
+    art_messages_done(&m, 33);
+    art_messages_done(&m, 0);
+    require(!m.due);
+    art_messages_done(&m, 32);
+    require(m.due == UINT32_C(1) << 31 && m.taken == UINT32_MAX);
+
+    struct ArtQrtrOffer offers[][2] = {{{1, 0, 1, 0, 0}, {1, 0, 2, 1, 1}}, {{1, 0, 1, 0, 0}, {0, 0, 2, 0, 0}},
+        {{1, 0, 1, 0, 0}, {1, 0, 0, 0, 0}}, {{1, 0, 1, 0, 0}, {2, 0, 1, 0, 0}},
+        {{1, 0, 1, 0, 0}, {1, 0, ART_QRTR_CONTROL, 0, 0}}};
+    const struct ArtQrtrMemory good = {message, 16, &place, 1, offers[0], 2};
+    for (unsigned i = 0; i < 9; ++i) {
+        struct ArtQrtrMemory bad = good;
+        if (i == 1) bad.services = 0;
+        if (i == 2) bad.places = 0;
+        if (i == 3) bad.offers = 0;
+        if (i >= 4 && i < 8) bad.offers = offers[i - 3];
+        if (i == 8) bad.bytes = 15;
+        q.memory.services = &place;
+        require(!art_qrtr_open(&q, &link, 0, i ? &bad : 0) && !q.memory.services);
+    }
+    require(!art_qrtr_open(0, &link, 0, &good));
+    for (unsigned i = 0; i < 3; ++i) {
+        struct ArtQrtr *const some = i ? &q : 0;
+        // The last time it is open, but its channel is not.
+        if (i == 2) require(art_qrtr_open(&q, &link, 0, &good) && !offers[0][1].shown && !offers[0][1].told);
+        require(!art_qrtr_feed(some, ART_GLINK_RECORD, 8) && !art_qrtr_done(some) && !art_qrtr_find(some, 1, 0));
+        require(art_qrtr_next(some, &item) == ART_QRTR_NOTHING && art_qrtr_next(some, 0) == ART_QRTR_NOTHING);
+        require(art_qrtr_send(some, 9, 5, 9, message, 4) == ART_SENT_NEVER);
+        require(art_qrtr_leave(some, 9) == ART_SENT_NEVER && art_qrtr_offer(some, 0, true) == (i == 2));
+        require(!art_qrtr_offer(some, 2, true) && art_qrtr_feed(some, ART_GLINK_NOTHING, 0) == (i == 2));
+    }
+}
+
 static void adsp_arguments(void)
 {
     const struct ArtIo io = bridge(1);
@@ -168,6 +231,7 @@ int main(void)
     memory_arguments();
     link_arguments();
     glink_arguments();
+    qrtr_arguments();
     adsp_arguments();
     struct ArtSmem smem = {0};
     struct ArtAoss aoss = {0};
@@ -180,12 +244,14 @@ int main(void)
     struct ArtPipe *const pipe = &glink.pipe;
     struct ArtChannel *channels = 0;
     char names[3][ART_GLINK_MAX_NAME + 1];
+    struct ArtQrtr qrtr = {0};
+    struct ArtQrtrMemory memory = {0};
     struct ArtImage images[ART_ADSP_PARTS] = {{0}};
     struct ArtAdspPart parts[ART_ADSP_PARTS] = {{&images[0], 0, 0}, {&images[1], 0, 0}};
     uint8_t *files[ART_ADSP_PARTS] = {0};
     char op;
     while (scanf(" %c", &op) == 1) {
-        uint32_t results[8];
+        uint32_t results[8] = {0};
         unsigned count = 1;
         struct ArtSmemItem item = {0};
         if (op == 'o') {
@@ -330,6 +396,73 @@ int main(void)
             fflush(stdout);
             free(data);
             continue;
+        } else if (op == 'Q') {
+            const uint32_t index = number();
+            free(memory.message);
+            free(memory.services);
+            free(memory.offers);
+            memory.bytes = number();
+            memory.places = number();
+            memory.offered = number();
+            memory.message = malloc(memory.bytes);
+            memory.services = malloc(memory.places*sizeof(*memory.services));
+            memory.offers = malloc((memory.offered + 1)*sizeof(*memory.offers));
+            memset(memory.services, 0x5a, memory.places*sizeof(*memory.services));
+            for (uint32_t i = 0; i < memory.offered; ++i) {
+                memory.offers[i].service = number();
+                memory.offers[i].instance = number();
+                memory.offers[i].port = number();
+            }
+            memset(&qrtr, 0x01, sizeof(qrtr));
+            results[0] = art_qrtr_open(&qrtr, &glink, index, &memory);
+        } else if (op == 'g') {
+            // The next event of the link, for the channel with this index
+            const uint32_t index = number();
+            results[0] = art_glink_next(&glink, &results[1], &results[2]);
+            if (!results[0] || results[0] == ART_GLINK_FAILED || results[1] == index)
+                results[3] = art_qrtr_feed(&qrtr, results[0], results[2]);
+            count = 4;
+        } else if (op == 'C') {
+            results[0] = art_qrtr_feed(&qrtr, ART_GLINK_CLOSED, 0);
+        } else if (op == 'z') {
+            results[0] = art_qrtr_done(&qrtr);
+        } else if (op == 'T') {
+            const uint32_t from = number(), node = number(), port = number(), bytes = number();
+            uint8_t *const data = malloc(bytes ? bytes : 1);
+            for (uint32_t i = 0; i < bytes; ++i) data[i] = (uint8_t)number();
+            require(art_qrtr_send(&qrtr, from, node, port, 0, bytes) == ART_SENT_NEVER);
+            results[0] = art_qrtr_send(&qrtr, from, node, port, data, bytes);
+            free(data);
+        } else if (op == 'F') {
+            const uint32_t index = number();
+            results[0] = art_qrtr_offer(&qrtr, index, number());
+        } else if (op == 'E') {
+            results[0] = art_qrtr_leave(&qrtr, number());
+        } else if (op == 'D') {
+            const uint32_t service = number();
+            const struct ArtQrtrService *const s = art_qrtr_find(&qrtr, service, number());
+            if (s) {
+                results[0] = s->instance;
+                results[1] = s->node;
+                results[2] = s->port;
+                count = 3;
+            } else count = 0;
+        } else if (op == 'j') {
+            results[0] = qrtr.refused;
+            results[1] = qrtr.missed;
+            results[2] = qrtr.messages.dropped;
+            results[3] = qrtr.up;
+            count = 4;
+        } else if (op == 'x') {
+            struct ArtQrtrItem item;
+            memset(&item, 0x5a, sizeof(item));
+            const enum ArtQrtrEvent event = art_qrtr_next(&qrtr, &item);
+            printf("= %x", event);
+            if (event) printf(" %x %x %x %x %x", item.service, item.instance, item.node, item.port, item.to);
+            for (uint32_t i = 0; event && i < item.bytes; ++i) printf(" %x", ((const uint8_t *)item.data)[i]);
+            puts("");
+            fflush(stdout);
+            continue;
         } else if (op == 'R') {
             const uint32_t bytes = number();
             char *const text = malloc(bytes);
@@ -350,5 +483,8 @@ int main(void)
     }
     for (unsigned i = 0; i < ART_ADSP_PARTS; ++i) free(files[i]);
     free(channels);
+    free(memory.message);
+    free(memory.services);
+    free(memory.offers);
     return 0;
 }

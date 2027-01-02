@@ -14,7 +14,7 @@ For the Snapdragon 8 Elite Extreme Gen 6 (SM8975, code name Art) and ports of XN
 | [`kits/ArtCore`](docs/kits/core.md) | Pins, calls into the secure world, signed firmware images |
 | [`kits/ArtPower`](docs/kits/power.md) | Votes for supplies and bandwidth, clocks, power domains, resets, PMIC pins and temperatures |
 | [`kits/ArtLinks`](docs/kits/links.md) | I²C, UFS, USB and PCIe with their PHYs |
-| [`kits/ArtRemote`](docs/kits/remote.md) | Shared memory, signals between processors, GLINK channels, start and stop of the ADSP |
+| [`kits/ArtRemote`](docs/kits/remote.md) | Shared memory, signals between processors, GLINK channels, QRTR messages and services, start and stop of the ADSP |
 | [`kits/ArtGpu`](docs/kits/gpu.md) | Power processor, setup and command submission of Adreno 850 v2 |
 | [`kits/ArtCamera`](docs/kits/camera.md) | CSI PHYs, RAW capture, test pattern |
 
