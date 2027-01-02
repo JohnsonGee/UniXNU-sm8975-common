@@ -19,11 +19,12 @@ Snapdragon 8 Elite Extreme Gen 6（SM8975，代号 Art）的裸机驱动库，�
 | [`kits/ArtRemote`](docs/kits/remote.md) | 共享内存、处理器间中断、GLINK 通道、QRTR 消息和服务发现、ADSP 启停 | 音频、传感器和基带都要用到 |
 | [`kits/ArtAudio`](docs/kits/audio.md) | 经 ADSP 播放和录音（AudioReach），转换采样率和声道 | 不含音量、校准和扬声器保护 |
 | [`kits/ArtGpu`](docs/kits/gpu.md) | Adreno 850 v2 的电源处理器、初始化和命令提交 | 不含 Metal 前端 |
+| [`kits/ArtDisplay`](docs/kits/display.md) | 两块屏幕：面板描述、开关、送帧，显示协处理器启停 | 屏幕硬件由显示固件控制，这里和它通信 |
 | [`kits/ArtCamera`](docs/kits/camera.md) | CSI PHY、RAW 图像接收、测试图案 | 不含图像处理 |
 
 `dts/`、`soc.toml` 和 `configs/` 是 UniXNU 读取的芯片描述，包括处理器、中断控制器和计时器。
 
-屏幕、视频编解码和基带协议还没有做，顺序见[路线图](docs/roadmap.md)。
+视频编解码和基带协议还没有做，顺序见[路线图](docs/roadmap.md)。
 
 ## 设计
 

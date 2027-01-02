@@ -3,16 +3,16 @@
 ## Layers
 
 ```text
-device repository     board facts, order of blocks, IOKit classes
+device repository                 board facts, order of blocks, IOKit classes
         |
         v
-ArtLinks  ArtGpu  ArtAudio
+ArtLinks  ArtGpu  ArtDisplay  ArtAudio
         |
         v
 ArtPower  ArtRemote  ArtCamera
         |
         v
-ArtCore               register access, pins, secure world, images
+ArtCore                           register access, pins, secure world, images
 ```
 
 A kit may include only the kits that it is built on. `BUILT_ON` in `tools/check.py` is the list.
