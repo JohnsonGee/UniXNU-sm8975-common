@@ -2,6 +2,7 @@
 # Copyright (c) 2027, JohnsonGee
 
 """Run the pin kit against a simulated pin controller."""
+import itertools
 import random
 import unittest
 
@@ -51,6 +52,8 @@ class Tlmm:
     def __init__(self):
         self.pins = {pin: Pin(0x0c1 | (SHARED if pin in SPI else 0) | 1 << 15) for pin in PINS}
         self.reads = self.writes = 0
+        self.dies_at = None   # accesses until the block is dead
+        self.bad = None   # accesses until one fails alone: a read returns all ones, or a write gets lost
         self.stuck = None
         self.dead = False
         self.storage = 0x5a000000   # its other bits must stay
@@ -60,6 +63,14 @@ class Tlmm:
 
     def high(self, which=0):
         return any(pin.status and pin.interrupt & (ENABLE | 0x700) == ENABLE | TARGET_US for pin in self.pins.values())
+
+    def fails(self):
+        if self.bad is not None:
+            self.bad -= 1
+        if self.dies_at is not None:
+            self.dies_at -= 1
+            self.dead |= not self.dies_at
+        return self.bad == -1
 
     def locate(self, offset):
         pin, field = divmod(offset - 0x100000, 0x1000)
@@ -72,7 +83,7 @@ class Tlmm:
             return ONES if self.dead else self.storage
         pin, field = self.locate(offset)
         self.reads += 1
-        if self.dead:
+        if self.fails() or self.dead:
             return ONES
         return {0: pin.control, 4: pin.level & ~1 | pin.pad(), 8: pin.interrupt, 12: pin.status}[field]
 
@@ -85,7 +96,7 @@ class Tlmm:
             return
         pin, field = self.locate(offset)
         self.writes += 1
-        if self.dead or field == self.stuck:
+        if self.fails() or self.dead or field == self.stuck:
             return
         if field == 0:
             if (value ^ pin.control) & ~(0x13ff | STRONG):
@@ -273,6 +284,45 @@ class TlmmTest(LineBridge):
         self.assertEqual((self.line("broken"), self.line("listen", 0)), (1, 0))
         self.pulse(device, IRQ)
         self.assertEqual(self.call("p", IRQ), [1, 1])
+
+    def test_line_with_a_bad_access(self):
+        """One access of the line fails alone. Every edge still reaches a user that sleeps when it may."""
+        for number in itertools.count():
+            device = self.attach()
+            self.assertEqual((self.set(IRQ, 0, 2, UP), self.call("a", IRQ, 1)), (1, [1, 0]))
+            self.begin(IRQ)
+            device.bad = number
+            for _ in range(3):
+                listening = self.line("listen", 0)
+                self.pulse(device, IRQ)
+                woken = self.deliver()[1]
+                if not listening:
+                    left, device.bad = device.bad, None
+                    self.assertEqual((woken, self.call("p", IRQ), self.call("c", IRQ)), ([], [1, 1], [1, 0]), number)
+                    device.bad = left
+                else:
+                    self.assertEqual(woken, [IRQ], number)
+            if device.bad >= 0:
+                break
+        self.assertGreater(number, 20)
+
+    def test_line_after_a_dead_moment(self):
+        """The block dies in the handler and comes back. The user of the pin was woken or is woken then."""
+        for number in itertools.count(1):
+            device = self.watch(IRQ, SUPPLY)
+            self.pulse(device, IRQ)
+            before, device.dies_at = device.reads + device.writes, number
+            self.woken = []
+            self.line("interrupt")
+            over = device.reads + device.writes - before < number
+            device.dies_at, device.dead = None, False
+            self.assertEqual(self.woken + self.deliver()[1], [IRQ], number)
+            self.listen(0)
+            self.pulse(device, IRQ)
+            self.assertEqual(self.deliver()[1], [IRQ])
+            if over:
+                break
+        self.assertGreater(number, 4)
 
     def test_line_of_the_firmware(self):
         """A pin that the firmware left listening is turned off if the board knows it."""

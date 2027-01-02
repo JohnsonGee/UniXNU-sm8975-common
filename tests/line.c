@@ -5,8 +5,8 @@
 #include "line.h"
 
 // A block with one register to turn a cause on or off, one that names a cause
-// with an event, and one that takes it.
-enum { ON = 0, OFF = 4, RAISED = 8, TAKE = 12, ACCEPTED = 16 };
+// with an event, one that takes it, and one that confirms that it is off.
+enum { ON = 0, OFF = 4, RAISED = 8, TAKE = 12, ACCEPTED = 16, CONFIRMED = 20 };
 
 static bool listen(void *context, uint32_t id, bool on)
 {
@@ -21,8 +21,9 @@ static bool take(void *context, const uint32_t *ids, uint32_t used, uint32_t *fi
         const uint32_t id = read32(context, RAISED);
         if (id == UINT32_MAX) return found;
         write32(context, TAKE, id);
-        found = true;
         for (unsigned i = 0; i < ART_CAUSES; ++i) if (used >> i & 1 && ids[i] == id) *fired |= UINT32_C(1) << i;
+        if (!read32(context, CONFIRMED)) return found;
+        found = true;
     }
 }
 

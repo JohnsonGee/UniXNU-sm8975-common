@@ -13,6 +13,7 @@ class Block:
     def __init__(self):
         self.on, self.events = set(), set()
         self.accepts = True      # whether turning a cause on works
+        self.sure = True         # whether taking an event works, and not only turning the cause off
         self.stuck = False       # the line is high for a reason that nobody knows
         self.stopped = False     # without clocks
         self.accesses = 0
@@ -30,7 +31,7 @@ class Block:
 
     def read(self, offset):
         self.access()
-        return {8: (self.raised() or [ONES])[0], 16: int(self.accepts)}[offset]
+        return {8: (self.raised() or [ONES])[0], 16: int(self.accepts), 20: int(self.sure)}[offset]
 
     def write(self, offset, value):
         self.access()
@@ -41,7 +42,7 @@ class Block:
                 self.on.add(value)
         else:
             self.on.discard(value)
-            if offset == 12:
+            if offset == 12 and self.sure:
                 self.events.discard(value)
 
 
@@ -223,6 +224,17 @@ class LineTest(LineBridge):
             self.assertEqual(self.line("check", 0), 1)
             self.line("interrupt")
         self.assertEqual(self.line("broken"), 0)
+
+    def test_unsure(self):
+        """The user of a cause that does not confirm that it is off is woken, and the event is not lost."""
+        device = self.attach(5, 6)
+        self.listen(0, 1)
+        device.sure = False
+        device.events = {5}
+        self.assertEqual((self.deliver(), self.counters, device.on), ((1, [5]), [1, 1, 0], {6}))
+        device.sure = True
+        self.listen(0)
+        self.assertEqual((self.deliver(), self.counters), ((1, [5]), [2, 1, 0]))
 
     def test_refused(self):
         """A cause that cannot be turned on leaves its user polling."""

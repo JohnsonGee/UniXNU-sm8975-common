@@ -121,7 +121,13 @@ bool art_pin_pending(const struct ArtTlmm *t, unsigned pin, bool *pending)
     return true;
 }
 
-// The functions of the source read back once instead of waiting.
+// The functions of the source read back at once instead of waiting. One look that fails alone
+// gets a second one, because a pin must not be on while its user polls for the same edge.
+static bool reads(const struct ArtIo *io, uint32_t at, uint32_t mask, uint32_t value)
+{
+    return (art_get(io, at) & mask) == value || (art_get(io, at) & mask) == value;
+}
+
 static bool listen(void *context, uint32_t pin, bool on)
 {
     const struct ArtTlmm *t = context;
@@ -131,19 +137,27 @@ static bool listen(void *context, uint32_t pin, bool on)
         return false;
     value = on ? value | IRQ_ENABLE : value & ~(uint32_t)IRQ_ENABLE;
     art_put(&t->io, at, value);
-    return art_get(&t->io, at) == value;
+    return reads(&t->io, at, UINT32_MAX, value);
 }
 
-static bool take_pin(const struct ArtTlmm *t, unsigned pin)
+enum { QUIET, TAKEN, UNSURE };
+
+static unsigned take_pin(const struct ArtTlmm *t, unsigned pin)
 {
     uint32_t at, value, latch, edge;
     if (!load(t, pin, INTERRUPT, &at, &value) || !(value & IRQ_ENABLE) ||
-        !load(t, pin, STATUS, &latch, &edge) || !(edge & 1)) return false;
+        !load(t, pin, STATUS, &latch, &edge) || !(edge & 1)) return QUIET;
     art_put(&t->io, at, value & ~(uint32_t)IRQ_ENABLE);
     // The edge stays latched unless the pin is quiet. All ones have this bit too.
-    if (art_get(&t->io, at) & IRQ_ENABLE) return false;
+    if (!reads(&t->io, at, IRQ_ENABLE, 0)) return UNSURE;
     art_put(&t->io, latch, 0);
-    return true;
+    return TAKEN;
+}
+
+static bool has(const uint32_t *pins, uint32_t used, unsigned pin)
+{
+    for (unsigned i = 0; i < ART_CAUSES; ++i) if (used >> i & 1 && pins[i] == pin) return true;
+    return false;
 }
 
 static bool take(void *context, const uint32_t *pins, uint32_t used, uint32_t *fired)
@@ -151,13 +165,15 @@ static bool take(void *context, const uint32_t *pins, uint32_t used, uint32_t *f
     const struct ArtTlmm *t = context;
     bool found = false;
     for (unsigned i = 0; i < ART_CAUSES; ++i) {
-        if (!(used >> i & 1) || !take_pin(t, pins[i])) continue;
+        const unsigned result = used >> i & 1 ? take_pin(t, pins[i]) : QUIET;
+        if (result == QUIET) continue;
         *fired |= UINT32_C(1) << i;
-        found = true;
+        found |= result == TAKEN;
     }
     // The firmware may have left another pin listening. Only those that the board
-    // listed can be looked at.
-    for (unsigned i = 0; !found && i < t->count; ++i) found = take_pin(t, t->pins[i]);
+    // listed can be looked at. One with a user that did not answer above interrupts again.
+    for (unsigned i = 0; !found && i < t->count; ++i)
+        found = !has(pins, used, t->pins[i]) && take_pin(t, t->pins[i]) == TAKEN;
     return found;
 }
 
