@@ -27,7 +27,8 @@ struct ArtAdspOwner {
     void *context;
     // Vote for the rails, the bandwidth and the clock that the ADSP needs while it
     // cannot vote itself, or take all of these votes back. A failed vote is taken
-    // back as well.
+    // back as well. After a failure to take them back some may be gone, so this
+    // asks for all of them again before it turns the ADSP off.
     bool (*power)(void *context, bool on);
     // Copy a segment to the reserved memory of the part, which must have no
     // cacheable mapping, and clear the rest of the segment.
@@ -44,7 +45,7 @@ struct ArtAdsp {
     struct ArtAdspOwner owner;
     enum ArtAdspState state;
     uint32_t held;          // parts whose memory belongs to the secure world
-    bool announced, powered, handed, stopped;
+    bool announced, powered, partial, handed, stopped;
 };
 
 // Everything given here was opened before and stays open. The ADSP learns that

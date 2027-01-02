@@ -71,7 +71,7 @@ class World(Secure):
         self.images = {}         # segments and size, or no size for an image with a fixed place
         self.loaded = {CODE: [], DTB: []}
         self.powered = False
-        self.votes = []
+        self.partial = False     # some votes are gone after a failure
         self.refuse_power = set()
         self.asked = []          # every vote, also those that fail
         self.refuse_load = None
@@ -88,7 +88,7 @@ class World(Secure):
             return result
         processor = arguments[0]
         self.story.append((function, processor))
-        if not self.powered:
+        if not self.powered or self.partial:
             raise Violation("call without power")
         if function == SHUTDOWN:
             if processor == DTB and self.steps[CODE] != "off":
@@ -147,13 +147,16 @@ class Kernel:
         world = self.world
         if offset == 0:
             on = bool(self.words[0])
-            if self.waiting != 0 or on == world.powered:
+            if self.waiting != 0 or (on == world.powered and not (on and world.partial)):
                 raise Violation("vote without a change")
             if not on and world.steps[CODE] != "off" and world.firmware.levels & HANDOVER == 0:
                 raise Violation("votes are still needed")
             world.asked.append(on)
             if on in world.refuse_power:
+                world.partial = not on
+                world.powered = not on
                 return 0
+            world.partial = False
             world.powered = on
             world.story.append("power" if on else "dark")
             return 1
@@ -266,6 +269,18 @@ class AdspTest(RemoteBridge):
         self.assertEqual((self.call("P"), len(world.asked)), ([RUNNING], 5))
         self.assertEqual(self.call("X"), [1, OFF])
         self.check_off()
+        # A stop needs all of them, and some may be gone.
+        for refused, results in ((set(), [1]), ({True}, [0, 0, 1])):
+            world.refuse_power = {False}
+            self.assertEqual(self.call("G", 0), [1, RUNNING])
+            world.asked.clear()
+            world.refuse_power = refused
+            for result in results:
+                if result:
+                    world.refuse_power = set()
+                self.assertEqual(self.call("X")[0], result)
+            self.assertEqual(world.asked, [True]*len(results) + [False])
+            self.check_off()
         # The next start does not give them back early.
         self.firmware.plan = [(2, 0), (3, READY)]
         self.assertEqual((self.call("G", 0), self.call("P"), world.powered), ([1, RUNNING], [RUNNING], True))

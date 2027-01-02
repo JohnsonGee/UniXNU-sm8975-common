@@ -18,8 +18,11 @@ static bool announce(struct ArtAdsp *a, bool on)
 
 static bool power(struct ArtAdsp *a, bool on)
 {
-    if (a->powered != on && a->owner.power(a->owner.context, on)) a->powered = on;
-    return a->powered == on;
+    if (a->powered == on && !(on && a->partial)) return true;
+    const bool done = a->owner.power(a->owner.context, on);
+    a->partial = !on && !done;
+    a->powered = a->partial || (on && done);
+    return done;
 }
 
 static enum ArtAdspState look(struct ArtAdsp *a)
@@ -144,7 +147,7 @@ bool art_adsp_open(struct ArtAdsp *a, struct ArtScm *scm, const struct ArtAoss *
     a->owner.load = owner->load;
     a->state = ART_ADSP_OFF;
     a->held = 0;
-    a->announced = a->powered = a->handed = a->stopped = false;
+    a->announced = a->powered = a->partial = a->handed = a->stopped = false;
     a->scm = scm;
     return true;
 }

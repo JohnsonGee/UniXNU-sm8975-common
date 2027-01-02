@@ -32,7 +32,7 @@ The layouts, item numbers and the order of all writes match the `smem`, `qcom_hw
 - `art_adsp_start` announces the start to the always-on processor, takes the votes, loads and starts the device tree of the ADSP as PAS number 36 and then the code as number 1. It waits up to 5 seconds for the ready bit. After a failure it takes every step back.
 - `art_adsp_poll` takes the votes back once the firmware has its own, tries that again after a failure, and notices a crash. `art_adsp_reason` reads the text that the firmware leaves then.
 - A hanging ADSP shows nothing in shared memory but raises its watchdog interrupt. The kernel passes that on with `art_adsp_watchdog`, and it counts as a crash.
-- `art_adsp_stop` asks for a stop, waits up to 5 seconds and shuts both parts down. Its memory and votes stay as they are until the secure world has confirmed that. A lock that the ADSP still holds is opened.
+- `art_adsp_stop` asks for a stop, waits up to 5 seconds and shuts both parts down. Its memory and votes stay as they are until the secure world has confirmed that. Votes that could only be taken back in part before are asked for again first. A lock that the ADSP still holds is opened.
 - The ADSP is told that the main processor is awake, as the `smp2p_sleepstate` module does.
 
 The order and the limits match the `qcom_q6v5_pas` and `qcom_q6v5` modules of the same release. All votes are taken together before the first load. The vendor module takes the rails only after the device tree was loaded. The QMI request to stop and crash dumps are not covered. No ADSP was started.
