@@ -54,7 +54,7 @@ The paths, port widths and vote types match the `qnoc-art` and `icc-bcm-voter` m
 
 ## Clocks, power domains and resets
 
-`kits/ArtPower/Clock.c` controls 85 branches, 33 root clocks, 17 power domains and 9 resets of the blocks that Madrid uses. They belong to UFS, USB, PCIe, the GPU with its GMU, video, the camera sensor clocks and the raw path of the camera. Six controllers hold them: GCC, TCSR, GPUCC, VIDEOCC, the camera MCLK controller and CAMCC.
+`kits/ArtPower/Clock.c` controls 85 branches, 33 root clocks, 17 power domains and 9 resets of the blocks that Madrid uses. They belong to UFS, USB, PCIe, the GPU with its GMU, video, the camera sensor clocks and the raw path of the camera. Six controllers hold them: GCC, TCSR, GPUCC, VIDEOCC, the camera MCLK controller and CAMCC. A seventh has the GX domain of the GPU.
 
 - Starting a controller first turns on its register clocks in GCC, then the clocks that its vendor driver keeps on.
 - Clocks and domains are counted. The last user turns them off. Votes of the firmware are never withdrawn, and a few clocks stay on because the vendor driver never stops them.
@@ -63,9 +63,12 @@ The paths, port widths and vote types match the `qnoc-art` and `icc-bcm-voter` m
 - CAMCC PLL0 stays at 1200 MHz and serves twelve roots. It starts before the first of them switches to it. Each root returns to the crystal when its last clock stops, and the PLL stops after the last root has left.
 - A rate that no clock uses keeps its source on. `art_clock_forget` gives it up, which a board needs after a failed start and before it drops a rail. It leaves the rate alone while another clock of the same root uses it.
 - A clock or domain that fails to turn off must be turned off again before it can be used. After a rate change that was not confirmed, no clock of that root can be turned on until a rate is set, even if it is the old one.
-- The camera image processors, display processing, the GX domain of the GPU and the second PCIe port are not covered.
+- The firmware of the GMU turns the GX domain on and off. `art_gx_off` is only for a GMU that was stopped and has left it on. Nothing in the kit turns it on.
+- The camera image processors, display processing and the second PCIe port are not covered.
 
 All offsets, votes, sources, dividers, rates, levels, PLL settings and waits match the `gcc-art`, `tcsrcc-art`, `gpucc-art`, `videocc-art`, `cambistmclkcc-art` and `camcc-art` modules of Madrid `OS4.0.37.0.XEOCNXM`.
+
+Only the GX domain was not compared with a module. Its register, and that only the GMU turns it on, come from the public [SM8975 kernel source](https://github.com/OnePlusOSS/android_kernel_oneplus_sm8975/blob/oneplus/sm8975_c_17.0_oneplus_16/drivers/clk/qcom/gpucc-art.c), and the address agrees with the Madrid device tree. [Linux](https://github.com/torvalds/linux/blob/master/drivers/clk/qcom/gdsc.c) turns this domain off only while it recovers the GMU. The vendor driver also sets its waits once when it loads, which the kit does not.
 
 The camera part covers one operating point with level 64 on MX, CX, MMCX and MXC. It is enough for the IFE-lite blocks, their test generators and all six CSI PHYs.
 

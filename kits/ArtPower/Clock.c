@@ -444,6 +444,15 @@ bool art_domain_off(struct ArtClocks *c, unsigned domain)
     return collapse(c, domain);
 }
 
+// The vendor driver also leaves turning it on to the GMU and only ever turns it off.
+bool art_gx_off(struct ArtClocks *c)
+{
+    if (!started(c, ART_GXCLK) || !c->domains[ART_GPU_CX_DOMAIN] || c->domains[ART_GPU_CX_DOMAIN] == HALF)
+        return false;
+    const struct ArtIo *io = &c->io[ART_GXCLK];
+    return change(io, 0, COLLAPSE | HARDWARE | OVERRIDE, COLLAPSE) && art_reaches(io, DOMAIN_STATUS, DOWN, DOWN);
+}
+
 bool art_domain_idle(const struct ArtClocks *c, unsigned domain)
 {
     return c && domain < ART_DOMAINS && !c->domains[domain];

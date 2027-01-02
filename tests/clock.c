@@ -5,7 +5,7 @@
 #include "ArtPower/Clock.h"
 
 // Addresses of the controllers. The simulated device sees absolute addresses.
-static uint32_t bases[ART_BLOCKS] = {0x100000, 0x3b13040, 0x3d90000, 0x20f0000, 0x1760000, 0x956d000};
+static uint32_t bases[ART_BLOCKS] = {0x100000, 0x3b13040, 0x3d90000, 0x20f0000, 0x1760000, 0x956d000, 0x3d68024};
 
 static uint32_t read_block(void *context, uint32_t offset)
 {
@@ -41,6 +41,7 @@ static void arguments(void)
         if (ready) require(art_clocks_start(c, ART_GCC));
         require(!art_domain_on(c, ART_DOMAINS) && !art_domain_off(c, ART_DOMAINS));
         require(!art_domain_on(c, ART_GPU_CX_DOMAIN) && !art_domain_off(c, ART_UFS_DOMAIN));
+        require(!art_gx_off(c));
         require(!art_clock_on(c, ART_CLOCKS) && !art_clock_off(c, ART_CLOCKS));
         require(!art_clock_on(c, ART_UFS_REF) && !art_clock_off(c, ART_UFS_AHB));
         require(!art_clock_idle(c, ART_CLOCKS) && art_clock_idle(c, ART_UFS_AHB) == ready);
@@ -89,6 +90,8 @@ int main(void)
             ok = art_domain_on(&clocks, first);
         } else if (op == 'D') {
             ok = art_domain_off(&clocks, first);
+        } else if (op == 'G') {
+            ok = art_gx_off(&clocks);
         } else if (op == 'f') {
             const uint32_t hz = number();
             ok = art_clock_rate(&clocks, first, hz, number());

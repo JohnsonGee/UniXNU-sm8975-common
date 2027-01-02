@@ -56,7 +56,7 @@ typedef bool (*ArtGmuSend)(void *context, uint32_t id, const uint32_t *payload, 
 
 enum ArtGmuStop {
     ART_GMU_STOPPED,  // turn off the clocks and the domains, then unmap the memory
-    ART_GMU_GX_ON,    // The GX domain is still on. Turn it on and off once from outside, then stop again.
+    ART_GMU_GX_ON,    // The GX domain is still on. Turn it off with art_gx_off (ArtPower/Clock.h), then stop again.
     ART_GMU_ACTIVE    // The GMU or the GPU may still use memory. Keep everything and stop again.
 };
 

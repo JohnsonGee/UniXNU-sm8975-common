@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2027, JohnsonGee
 
-// Clocks, power domains and resets of the peripherals behind six clock
+// Clocks, power domains and resets of the peripherals behind seven clock
 // controllers. Serial engines have their own kit. All rates, sources and
 // voltage levels come from the tables of the kit.
 #pragma once
@@ -18,6 +18,7 @@ enum ArtBlock {
     ART_VIDEOCC,  // 0x20f0000
     ART_MCLKCC,   // 0x1760000, camera master clocks
     ART_CAMCC,    // 0x956d000
+    ART_GXCLK,    // 0x3d68024, the GX domain of the GPU
     ART_BLOCKS
 };
 
@@ -85,6 +86,11 @@ bool art_clocks_start(struct ArtClocks *clocks, unsigned block);
 // allowed until it succeeds.
 bool art_domain_on(struct ArtClocks *clocks, unsigned domain);
 bool art_domain_off(struct ArtClocks *clocks, unsigned domain);
+
+// The firmware of the GMU turns the GX domain of the GPU on and off, and it is not in the
+// list for that reason. Turn it off only after that firmware was stopped and has left it
+// on, as it does after a crash. GPU_CX must still be on for that. Repeat it after false.
+bool art_gx_off(struct ArtClocks *clocks);
 
 // This owner left nothing on. No register is accessed.
 bool art_domain_idle(const struct ArtClocks *clocks, unsigned domain);
