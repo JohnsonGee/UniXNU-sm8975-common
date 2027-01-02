@@ -82,8 +82,8 @@ int main(void)
             free(message);
         } else if (op == 'i') {
             const struct ArtSensor *const p = &sensors.sensors[number()];
-            printf("= %x %x %x %x %x %x %x %x", p->ready, p->running, p->stream, p->rate, p->top, p->hardware,
-                   p->refused, p->old);
+            printf("= %x %x %x %x %x %x %x %x %x %x", p->ready, p->running, p->stream, p->rate, p->top, p->hardware,
+                   p->refused, p->old, p->errors, p->error);
             text(p->name);
             text(p->vendor);
         } else if (op == 'e') {

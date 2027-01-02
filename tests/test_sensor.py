@@ -53,13 +53,14 @@ class SensorTest(Bridge):
 
     def info(self, which):
         *values, name, vendor = self.texts(self.call("i", which))
-        return dict(zip(("ready", "running", "stream", "rate", "top", "hardware", "refused", "old", "name", "vendor"),
+        return dict(zip(("ready", "running", "stream", "rate", "top", "hardware", "refused", "old", "errors",
+                         "error", "name", "vendor"),
                         (*values, name, vendor)))
 
     @staticmethod
     def texts(row):
-        text = bytes(row[8:]).split(b"\0")
-        return *row[:8], text[0].decode(), text[1].decode()
+        text = bytes(row[10:]).split(b"\0")
+        return *row[:10], text[0].decode(), text[1].decode()
 
     def pump(self, limit=50):
         """Carry all messages until there is nothing to do. Returns what was sent and the samples."""
@@ -93,7 +94,7 @@ class SensorTest(Bridge):
         self.assertEqual((sorted(self.hub.lookups), samples), (sorted(TYPES), []))
         self.assertEqual(self.info(ACCEL), {
             "ready": 1, "running": 0, "stream": STEADY, "rate": 0, "top": 400000, "hardware": 3, "refused": 0, "old": 0,
-            "name": "lsm", "vendor": "ST"})
+            "errors": 0, "error": 0, "name": "lsm", "vendor": "ST"})
         self.assertEqual([self.info(which)["stream"] for which in range(4)], [STEADY, STEADY, CHANGE, CHANGE])
         self.now = 10**9
         self.assertEqual(self.pump(), ([], []))
@@ -318,6 +319,23 @@ class SensorTest(Bridge):
         self.now += LATE
         self.assertEqual(self.pump()[0], [])
 
+    def test_errors(self):
+        """A sensor says why it does not start. The request comes again later."""
+        self.connect("accel")
+        self.hub.silent = {513}
+        self.set(ACCEL, 100000)
+        self.assertEqual(self.pump()[0], [(513, (1, 2))])
+        for count, code in enumerate((6, 1, 7), 1):
+            told = self.read(report((1, 2), event(hub.ERROR, 1, field(1, code))))
+            self.assertEqual(told, (CHANGED, ACCEL, []))
+            row = self.info(ACCEL)
+            self.assertEqual((row["errors"], row["error"], row["running"]), (count, code, 0))
+        self.assertEqual(self.read(report((1, 2), event(hub.ERROR, 1, b"\x08"))), (NOTHING, ACCEL, []))  # cut off
+        self.assertEqual((self.errors(), self.info(ACCEL)["errors"], self.pump()[0]), ((1, 0), 3, []))
+        self.hub.silent = set()
+        self.now += LATE
+        self.assertEqual((self.pump()[0], self.info(ACCEL)["running"]), ([(513, (1, 2))], 1))
+
     def test_answers(self):
         """Only the response to the last request counts, and it can say no in two ways."""
         self.assertEqual(self.open("accel"), 1)
@@ -406,7 +424,7 @@ class SensorTest(Bridge):
         self.assertEqual(self.read(good + bytes(3))[0], SAMPLES)
         strays = [hub.qmi(4, 0, 0x23), hub.qmi(0, 0, 0x22), hub.qmi(2, 0, 0x21), self.hub.answer(1),
                   report((9, 9), event(hub.SAMPLE, 1, Hub.values((1,)))),
-                  report((1, 2), event(hub.ERROR, 1, field(1, 5))), report(FINDER, event(hub.ERROR, 1))]
+                  report((1, 2), event(hub.ERROR + 1, 1, field(1, 5))), report(FINDER, event(hub.ERROR, 1))]
         for index, message in enumerate(strays):
             self.assertEqual((self.read(message)[0], self.errors()), (NOTHING, (len(bad), index + 1)))
 

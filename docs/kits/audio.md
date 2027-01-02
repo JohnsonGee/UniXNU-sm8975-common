@@ -69,8 +69,9 @@ Chosen here, because no source states it for this chip:
 
 ## Not covered
 
-The vendor's file also sets `0x08001B12` and `0x08001B13` for an interface with slots. No public source says what they are,
-so they are not sent here.
+The vendor's file also sets two parameters of every interface: `0x08001B12` to the number 0 and `0x08001B13` to the numbers 2
+and 0. No public source says what they mean, so they are not sent here. If an interface stays silent on a phone although
+everything is accepted, try them first.
 
 Volume, effects, calibration, compressed formats, speaker protection, echo cancellation, several programs on one output,
 shared position buffers, the clocks of the codec blocks and the notice that the audio part of the ADSP has restarted on

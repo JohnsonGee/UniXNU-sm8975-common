@@ -52,6 +52,9 @@ struct ArtSensor {
     char name[ART_SENSOR_TEXT], vendor[ART_SENSOR_TEXT];
     uint32_t refused;      // identifiers that belong to something else
     uint32_t old;          // samples that were older than the one before
+    uint32_t errors;       // times that the sensor reported one, and the last one: 1 failed,
+    uint32_t error;        // 2 not supported, 3 wrong type, 4 wrong state, 5 wrong value,
+                           // 6 not available, 7 not allowed
 
     // Private
     const char *type;

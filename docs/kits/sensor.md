@@ -54,6 +54,9 @@ connected -> find the default sensor of each type -> its description -> turn on 
   `qmi-enums.h` of [libqmi](https://gitlab.freedesktop.org/mobile-broadband/libqmi). Only these facts were used, and no code.
 - That the error in an answer is zero for success follows from the use in Android's public
   [CHRE](https://android.googlesource.com/platform/system/chre/+/refs/heads/main/platform/slpi/see/sns_qmi_client.c).
+- The numbers and fields agree with the definitions that are compiled into `libsnsapi.so`, `libsensinghubapi-c.so` and
+  `libsensinghubapi-prop-c.so` of the official package OS4.0.37.0.XEOCNXM for the Xiaomi 18 Pro Max. The number and the codes
+  of an error come from there. That phone has no files in `sensors/proto`, and its proximity sensors use the standard messages.
 
 The requests and answers were compared once with the message definitions of libssc through the Protocol Buffers library of
 Google. This included the message that libssc found for the proximity sensor of a Xiaomi phone. It has the layout of any other
@@ -63,14 +66,14 @@ Chosen here: the 5 seconds, and that a sample of a state keeps the later time.
 
 ## Not covered
 
-Several sensors of one type at the same time, batches that wait in the ADSP, changes of the calibration, self tests, sensors that
-report once, and the other processors that can offer sensors. Error messages of a sensor are only counted, because no public
-source gives their number. The request is repeated anyway.
+Several sensors of one type at the same time, batches that wait in the ADSP (129), changes of the calibration (1022), self tests,
+sensors that report once, the rate that a sensor chose (133, the setting 768 has it too), proximity at a fixed rate (1031), and
+the other processors that can offer sensors. An error message of a sensor (130) is kept for the owner. The request is repeated
+anyway.
 
 **The ADSP needs files.** On other phones with this service the ADSP reads the settings of its sensors through a second service
-(FastRPC), which a program of the main processor offers. Without it the list of sensors stays empty. This is not written yet, and
-nobody has checked how this chip does it.
+(FastRPC), which a program of the main processor offers. Without it the list of sensors stays empty. The software of the
+Xiaomi 18 Pro Max does the same, over the channel `fastrpcglink-apps-dsp`. This is not written yet. The device repository lists
+[which files it reads](https://github.com/JohnsonGee/UniXNU-madrid/blob/main/docs/sensor-hardware.md) (Chinese).
 
-Only a simulated ADSP was used. Only known on a running device: which sensors there are and which one is the default, whether the
-numbers are the same on this chip, and the layout of the messages of Xiaomi's own sensors. Their definitions are files in the
-firmware, in `sensors/proto` of the vendor partition according to the documentation.
+Only a simulated ADSP was used. Only known on a running device: which sensors there are and which one is the default.

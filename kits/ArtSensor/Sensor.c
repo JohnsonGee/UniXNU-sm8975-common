@@ -13,7 +13,7 @@ enum { ASK_DATA = 1, ASK_LARGE = 0x10, ANSWER_ERROR = 0x11, REPORT_DATA = 2 };  
 // What a sensor is asked for and what it says. The numbers from 512 on differ between the
 // one that finds the others and the rest.
 enum { DESCRIBE_IT = 1, TURN_OFF = 10, FIND = 512, TURN_ON = 513, TELL_CHANGES = 514 };
-enum { DESCRIPTION = 128, FOUND = 768, SETTING = 768, NEAR = 769, SAMPLE = 1025 };
+enum { DESCRIPTION = 128, PROBLEM = 130, FOUND = 768, SETTING = 768, NEAR = 769, SAMPLE = 1025 };
 static const uint64_t finder[2] = {UINT64_C(0xabababababababab), UINT64_C(0xabababababababab)};
 
 // The parts of a description that are used
@@ -387,6 +387,19 @@ static bool setting(const struct Event *e, struct ArtSensor *to)
     return !all.wrong;
 }
 
+static bool problem(const struct Event *e, struct ArtSensor *to)
+{
+    struct ArtFields all = art_fields(e->data, e->bytes);
+    struct ArtField field;
+    if (to) {
+        ++to->errors;
+        to->error = 0;
+    }
+    while (art_field_next(&all, &field))
+        if (to && is(&field, 1, ART_FIELD_NUMBER)) to->error = (uint32_t)field.value;
+    return !all.wrong;
+}
+
 static bool listening(const struct ArtSensor *p)
 {
     return p->used && !p->off && same(p->on, p->id);
@@ -492,6 +505,9 @@ static enum ArtSensorEvent said(struct ArtSensors *s, struct ArtSensor *p, const
         if (e.what == DESCRIPTION || e.what == SETTING) {
             if (!(e.what == DESCRIPTION ? describe(&e, p->type, NULL) : setting(&e, NULL))) all.wrong = true;
             news = true;
+        } else if (e.what == PROBLEM) {
+            if (!problem(&e, NULL)) all.wrong = true;
+            news = true;
         } else if (e.what != SAMPLE && e.what != NEAR) {
             ++strays;
         } else if (!measure(&e, sample)) {
@@ -518,6 +534,7 @@ static enum ArtSensorEvent said(struct ArtSensors *s, struct ArtSensor *p, const
     if (count) p->running = true;
     for (all = report; next(&all, &e);) {
         if (e.what == SETTING && listening(p)) p->running = setting(&e, p);
+        if (e.what == PROBLEM) (void)problem(&e, p);
         if (e.what != DESCRIPTION) continue;
         p->ready = false;
         p->stream = p->top = p->hardware = 0;
